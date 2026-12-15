@@ -19,9 +19,11 @@ import shutil
 import subprocess
 import threading
 import time
+import urllib.error
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 PROYECTO = Path(os.environ.get("PROYECTO", "/proyecto"))
 MONGO_NUEVO = os.environ.get("MONGO_NUEVO", "proyecto_general-mongo-1")
@@ -218,13 +220,40 @@ def running_names() -> set[str]:
     return names
 
 
-def port_owner(tcp: int) -> str | None:
-    needle = f":{tcp}->"
-    for line in containers().splitlines():
+def parse_ps(text: str) -> list[tuple[str, str, str]]:
+    rows = []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
         name, status, ports = (line.split("\t") + ["", ""])[:3]
+        rows.append((name, status, ports))
+    return rows
+
+
+def dueno_de(rows: list[tuple[str, str, str]], port: int) -> str | None:
+    needle = f":{port}->"
+    for name, status, ports in rows:
         if status.startswith("Up") and needle in ports:
             return name
     return None
+
+
+def es_servicio(name: str | None, kind: str, tcp: int) -> bool:
+    if not name:
+        return False
+    base = f"proyecto_general-{kind}_{tcp}"
+    return name == base or name.startswith(base + "-")
+
+
+def servicio_en(rows: list[tuple[str, str, str]], kind: str, tcp: int) -> str | None:
+    for name, status, _ports in rows:
+        if status.startswith("Up") and es_servicio(name, kind, tcp):
+            return name
+    return None
+
+
+def port_owner(tcp: int) -> str | None:
+    return dueno_de(parse_ps(containers()), tcp)
 
 
 def counts(container: str, db: str) -> dict:
@@ -272,19 +301,30 @@ def fila(tcp: int) -> dict:
 
 
 def estado() -> dict:
-    vivos = running_names()
+    ps = parse_ps(containers())
+    vivos = {name for name, status, _ports in ps if status.startswith("Up")}
     rows = []
     for row in PUERTOS + registro():
         tcp = row["tcp"]
-        propio = f"proyecto_general-bridge_{tcp}"
-        owner = port_owner(tcp)
-        if propio in vivos:
-            fase = "activo"
+        owner = dueno_de(ps, tcp)
+        bridge = servicio_en(ps, "bridge", tcp)
+        servicios = {
+            kind: servicio_en(ps, kind, tcp)
+            for kind in ("backend", "bridge", "serial", "ztrack")
+        }
+        if bridge or es_servicio(owner, "bridge", tcp):
+            fase = "activo en este proyecto"
         elif owner:
             fase = "puerto ocupado por el stack viejo"
         else:
             fase = "apagado"
-        rows.append({**row, "fase": fase, "ocupado_por": owner})
+        rows.append({
+            **row,
+            "fase": fase,
+            "ocupado_por": owner,
+            "servicios": servicios,
+            "nuestro": fase == "activo en este proyecto",
+        })
     return {"mongo_nuevo": MONGO_NUEVO in vivos, "puertos": rows}
 
 
@@ -324,20 +364,74 @@ def copiar(tcp: int) -> dict:
     return comparar(tcp)
 
 
+def salud_backend(row: dict) -> dict:
+    url = f"http://backend_{row['tcp']}:{row['backend']}/api/health"
+    try:
+        with urllib.request.urlopen(url, timeout=4) as resp:
+            data = json.loads(resp.read().decode())
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+    data["es_esta_base"] = data.get("db") == row["db"]
+    return data
+
+
 def comparar(tcp: int) -> dict:
     row = fila(tcp)
-    nuevo = counts(MONGO_NUEVO, row["db"])
+    ps = parse_ps(containers())
+    vivos = {name for name, status, _ports in ps if status.startswith("Up")}
+    nuevo = counts(MONGO_NUEVO, row["db"]) if MONGO_NUEVO in vivos else None
     viejo = None
     error_viejo = None
-    if row.get("viejo") and row["viejo"] in running_names():
+    if row.get("viejo") and row["viejo"] in vivos:
         try:
             viejo = counts(row["viejo"], row["db"])
         except Exception as exc:
             error_viejo = str(exc)
     igual = None
-    if viejo is not None:
+    if viejo is not None and nuevo is not None:
         igual = viejo.get("messages") == nuevo.get("messages")
-    return {"tcp": tcp, "db": row["db"], "viejo": viejo, "nuevo": nuevo, "igual": igual, "error_viejo": error_viejo}
+    puertos = {
+        "tcp": dueno_de(ps, row["tcp"]),
+        "serial": dueno_de(ps, row["serial"]),
+        "backend": dueno_de(ps, row["backend"]),
+        "bridge": dueno_de(ps, row["bridge"]),
+        "ztrack": dueno_de(ps, row["ztrack"]),
+    }
+    servicios = {
+        kind: servicio_en(ps, kind, tcp)
+        for kind in ("backend", "bridge", "serial", "ztrack")
+    }
+    salud = salud_backend(row) if servicios.get("backend") else {"ok": False, "error": "backend apagado"}
+    ajenos = [
+        f"{clave} lo publica {nombre}"
+        for clave, nombre in puertos.items()
+        if nombre and not nombre.startswith("proyecto_general-")
+    ]
+    if not puertos["tcp"]:
+        veredicto = "apagado: nadie publica este TCP"
+    elif ajenos:
+        veredicto = "sigue el stack viejo: " + "; ".join(ajenos)
+    elif salud.get("ok") and salud.get("es_esta_base"):
+        veredicto = (
+            f"funcionando en este proyecto, base {salud.get('db')}, "
+            f"{salud.get('messages')} tramas, {salud.get('active_sessions')} sesiones"
+        )
+    elif servicios.get("bridge"):
+        veredicto = f"el TCP lo tiene {servicios['bridge']}, pero el backend no confirmó la base"
+    else:
+        veredicto = f"el TCP lo publica {puertos['tcp']}"
+    return {
+        "tcp": tcp,
+        "db": row["db"],
+        "viejo": viejo,
+        "nuevo": nuevo,
+        "igual": igual,
+        "error_viejo": error_viejo,
+        "puertos": puertos,
+        "servicios": servicios,
+        "salud": salud,
+        "veredicto": veredicto,
+    }
 
 
 def compose_args(row: dict) -> list[str]:
@@ -349,34 +443,108 @@ def compose_args(row: dict) -> list[str]:
     return args
 
 
+SERVICIOS = ("backend", "bridge", "serial", "ztrack")
+
+
+def servicios_compose(tcp: int) -> list[str]:
+    return [f"{kind}_{tcp}" for kind in SERVICIOS]
+
+
 def activar(tcp: int) -> dict:
     row = fila(tcp)
-    owner = port_owner(row["tcp"])
-    propio = f"proyecto_general-bridge_{tcp}"
-    if owner and owner != propio:
+    ps = parse_ps(containers())
+    owner = dueno_de(ps, row["tcp"])
+    if owner and not es_servicio(owner, "bridge", tcp):
         raise RuntimeError(
             f"el TCP {tcp} lo tiene {owner}. Apaga solo ese Compose viejo y vuelve a activar."
         )
-    for key in ("serial", "backend", "bridge", "ztrack"):
-        other = port_owner(row[key])
-        if other and not other.startswith("proyecto_general-"):
+    for key in SERVICIOS:
+        other = dueno_de(ps, row[key])
+        if other and not es_servicio(other, key, tcp):
             raise RuntimeError(f"el puerto {row[key]} lo tiene {other}")
     code, out, err = run(
-        compose_args(row)
-        + [
-            "up",
-            "-d",
-            "--build",
-            f"backend_{tcp}",
-            f"bridge_{tcp}",
-            f"serial_{tcp}",
-            f"ztrack_{tcp}",
-        ],
+        compose_args(row) + ["up", "-d", "--build", *servicios_compose(tcp)],
         timeout=1800,
     )
     if code != 0:
         raise RuntimeError((err or out).strip() or "compose up falló")
-    return {"ok": True, "tcp": tcp, "log": (out or err)[-2000:]}
+    return {"ok": True, "tcp": tcp, "accion": "activar"}
+
+
+def desactivar(tcp: int) -> dict:
+    """Apaga solo los cuatro servicios de este TCP en proyecto_general."""
+    row = fila(tcp)
+    ps = parse_ps(containers())
+    nuestros = [servicio_en(ps, kind, tcp) for kind in SERVICIOS]
+    if not any(nuestros):
+        raise RuntimeError("este TCP no está activo en este proyecto")
+    code, out, err = run(
+        compose_args(row) + ["stop", *servicios_compose(tcp)],
+        timeout=180,
+    )
+    if code != 0:
+        raise RuntimeError((err or out).strip() or "compose stop falló")
+    return {"ok": True, "tcp": tcp, "accion": "desactivar", "contenedores": [n for n in nuestros if n]}
+
+
+HIST_LOCK = threading.Lock()
+JOBS: dict[str, dict] = {}
+JOBS_LOCK = threading.Lock()
+
+
+def anotar(usuario: str, accion: str, tcp: int | None, ok: bool, detalle: str) -> None:
+    path = data_dir() / "historial.json"
+    with HIST_LOCK:
+        rows = json.loads(path.read_text()) if path.exists() else []
+        rows.append({
+            "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "usuario": usuario,
+            "accion": accion,
+            "tcp": tcp,
+            "ok": ok,
+            "detalle": (detalle or "")[:400],
+        })
+        path.write_text(json.dumps(rows[-300:], indent=2))
+
+
+def historial() -> dict:
+    path = data_dir() / "historial.json"
+    rows = json.loads(path.read_text()) if path.exists() else []
+    return {"historial": list(reversed(rows[-40:]))}
+
+
+def lanzar(usuario: str, accion: str, tcp: int, fn) -> dict:
+    with JOBS_LOCK:
+        if any(job.get("estado") == "corriendo" for job in JOBS.values()):
+            raise RuntimeError("hay una intervención en curso")
+        job_id = secrets.token_hex(8)
+        job = {
+            "id": job_id,
+            "accion": accion,
+            "tcp": tcp,
+            "usuario": usuario,
+            "estado": "corriendo",
+            "ts": time.strftime("%H:%M:%S"),
+        }
+        JOBS[job_id] = job
+        if len(JOBS) > 30:
+            for key in list(JOBS)[:-30]:
+                JOBS.pop(key, None)
+
+    def work() -> None:
+        with LOCK:
+            try:
+                result = fn()
+                job["estado"] = "listo"
+                job["resultado"] = result
+                anotar(usuario, accion, tcp, True, json.dumps(result, default=str)[:400])
+            except Exception as exc:
+                job["estado"] = "error"
+                job["error"] = str(exc)
+                anotar(usuario, accion, tcp, False, str(exc))
+
+    threading.Thread(target=work, daemon=True).start()
+    return {"id": job_id, "estado": "corriendo", "accion": accion, "tcp": tcp}
 
 
 def usados() -> dict[str, set[int]]:
@@ -515,6 +683,8 @@ PAGE = """<!DOCTYPE html>
     button { margin-right: 0.3rem; }
     .activo { color: #0d7a6f; font-weight: 650; }
     .ocupado { color: #c45c26; }
+    .detalle { background: #eef4f8; font-size: 0.82rem; }
+    .mono { font-family: ui-monospace, monospace; }
     #msg { min-height: 1.2rem; font-family: ui-monospace, monospace; font-size: 0.82rem; }
     form { display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; margin: 0.6rem 0; }
     input, select { padding: 0.3rem 0.4rem; }
@@ -534,11 +704,11 @@ PAGE = """<!DOCTYPE html>
   </section>
   <section id="app" hidden>
   <p id="who"></p>
-  <p>Mongo nueva arriba, puertos de campo apagados. Por cada rama: copiar, comprobar que el conteo coincide, apagar solo el Compose viejo de ese TCP y activar.</p>
+  <p>Cada TCP se copia, se comprueba y se enciende o se apaga desde aquí. Desactivar apaga solo los cuatro servicios de ese puerto en este proyecto.</p>
   <p id="msg"></p>
   <table>
     <thead>
-      <tr><th>Perfil</th><th>TCP</th><th>Serial</th><th>Base</th><th>Estado</th><th></th></tr>
+      <tr><th>Perfil</th><th>TCP</th><th>Serial</th><th>Base</th><th>Estado</th><th>Quién publica el TCP</th><th></th></tr>
     </thead>
     <tbody id="rows"></tbody>
   </table>
@@ -546,6 +716,11 @@ PAGE = """<!DOCTYPE html>
     <button id="nuevo" type="button">Crear TCP genérico (como 9921)</button>
     <button id="salir" type="button">Salir</button>
   </p>
+  <h2>Historial</h2>
+  <table>
+    <thead><tr><th>Hora</th><th>Usuario</th><th>Acción</th><th>TCP</th><th>Resultado</th></tr></thead>
+    <tbody id="hist"></tbody>
+  </table>
   <section id="admins" hidden>
     <h2>Usuarios</h2>
     <p>El superadmin designa otros usuarios. Un admin opera los puertos y no administra cuentas.</p>
@@ -567,38 +742,100 @@ PAGE = """<!DOCTYPE html>
       if (!r.ok) throw new Error(data.error || r.statusText);
       return data;
     }
-    function paint(data) {
-      const body = document.getElementById("rows");
+    let yo = null;
+    let abierto = null;
+    let ocupado = false;
+    function esc(value) {
+      return String(value == null ? "" : value).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    }
+    function paintDetalle(res) {
+      const prev = document.getElementById("det-" + res.tcp);
+      if (prev) prev.remove();
+      const host = document.getElementById("row-" + res.tcp);
+      if (!host) return;
+      const tr = document.createElement("tr");
+      tr.id = "det-" + res.tcp;
+      const td = document.createElement("td");
+      td.colSpan = 7;
+      td.className = "detalle";
+      const cols = ["messages", "sessions", "devices", "saasa_envios", "starcool_envios", "client_users", "tk_intervals", "connect_tx", "last"];
+      const bien = (res.veredicto || "").startsWith("funcionando");
+      let html = `<div class="${bien ? "activo" : "ocupado"}">${esc(res.veredicto)}</div>`;
+      html += "<table><tr><th>Colección</th><th>Mongo vieja</th><th>Este proyecto</th></tr>";
+      for (const col of cols) {
+        const left = res.viejo ? res.viejo[col] : (res.error_viejo || "apagada");
+        const right = res.nuevo ? res.nuevo[col] : "sin mongo";
+        html += `<tr><td>${col}</td><td>${esc(left == null ? "—" : left)}</td><td>${esc(right == null ? "—" : right)}</td></tr>`;
+      }
+      html += "</table><div class='mono'>";
+      for (const [clave, nombre] of Object.entries(res.puertos || {})) {
+        html += esc(clave) + ": " + esc(nombre || "libre") + "<br>";
+      }
+      html += "</div>";
+      td.innerHTML = html;
+      tr.appendChild(td);
+      host.after(tr);
+    }
+    function paintHist(data) {
+      const body = document.getElementById("hist");
       body.innerHTML = "";
-      msg.textContent = data.mongo_nuevo ? "Mongo nueva: arriba" : "Mongo nueva: no está arriba";
-      for (const row of data.puertos) {
+      for (const row of data.historial || []) {
         const tr = document.createElement("tr");
-        const cls = row.fase === "activo" ? "activo" : (row.fase.startsWith("puerto") ? "ocupado" : "");
-        tr.innerHTML = `<td>${row.slug}</td><td>${row.tcp}</td><td>${row.serial}</td><td>${row.db}</td><td class="${cls}">${row.fase}</td><td></td>`;
-        const cell = tr.lastElementChild;
-        const add = (label, path, method) => {
-          const b = document.createElement("button");
-          b.type = "button";
-          b.textContent = label;
-          b.onclick = async () => {
-            try {
-              const res = await api(path, method);
-              if (res.igual === true) msg.textContent = row.db + ": conteos iguales (" + res.nuevo.messages + " tramas)";
-              else if (res.igual === false) msg.textContent = row.db + ": no coinciden. viejo " + (res.viejo && res.viejo.messages) + " / nuevo " + res.nuevo.messages;
-              else if (res.nuevo) msg.textContent = row.db + " en el sistema nuevo: " + res.nuevo.messages + " tramas";
-              else msg.textContent = label + " " + row.tcp + " listo";
-              load();
-            } catch (err) { msg.textContent = err.message; }
-          };
-          cell.appendChild(b);
-        };
-        if (row.viejo) add("Copiar", "/api/puertos/" + row.tcp + "/copiar", "POST");
-        add("Comprobar", "/api/puertos/" + row.tcp + "/comprobar", "GET");
-        add("Activar", "/api/puertos/" + row.tcp + "/activar", "POST");
+        tr.innerHTML = `<td>${esc(row.ts)}</td><td>${esc(row.usuario)}</td><td>${esc(row.accion)}</td><td>${esc(row.tcp == null ? "" : row.tcp)}</td><td class="${row.ok ? "activo" : "ocupado"}">${esc(row.detalle)}</td>`;
         body.appendChild(tr);
       }
     }
-    let yo = null;
+    function paint(data) {
+      const body = document.getElementById("rows");
+      body.innerHTML = "";
+      if (!ocupado) msg.textContent = data.mongo_nuevo ? "Mongo nueva: arriba" : "Mongo nueva: no está arriba";
+      for (const row of data.puertos) {
+        const tr = document.createElement("tr");
+        tr.id = "row-" + row.tcp;
+        const cls = row.nuestro ? "activo" : (row.fase.startsWith("puerto") ? "ocupado" : "");
+        tr.innerHTML = `<td>${esc(row.slug)}</td><td>${row.tcp}</td><td>${row.serial}</td><td>${esc(row.db)}</td><td class="${cls}">${esc(row.fase)}</td><td class="mono">${esc(row.ocupado_por || "libre")}</td><td></td>`;
+        const cell = tr.lastElementChild;
+        const add = (label, action) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.textContent = label;
+          b.onclick = action;
+          cell.appendChild(b);
+        };
+        if (row.viejo) add("Copiar", () => intervenir("copiar", row, true));
+        add("Comprobar", async () => {
+          abierto = row.tcp;
+          try { paintDetalle(await api("/api/puertos/" + row.tcp + "/comprobar?registrar=1")); }
+          catch (err) { msg.textContent = err.message; }
+        });
+        add("Activar", () => intervenir("activar", row, true));
+        if (row.nuestro) add("Desactivar", () => intervenir("desactivar", row, true));
+        body.appendChild(tr);
+      }
+    }
+    async function intervenir(accion, row, confirmar) {
+      const texto = accion + " TCP " + row.tcp + " en este proyecto";
+      if (confirmar && !confirm(texto + "?")) return;
+      ocupado = true;
+      try {
+        const job = await api("/api/puertos/" + row.tcp + "/" + accion, "POST");
+        for (;;) {
+          const j = await api("/api/tareas/" + job.id);
+          msg.textContent = j.accion + " TCP " + j.tcp + ": " + j.estado;
+          if (j.estado === "error") throw new Error(j.error);
+          if (j.estado === "listo") break;
+          await new Promise((r) => setTimeout(r, 1000));
+        }
+        abierto = row.tcp;
+        msg.textContent = accion + " TCP " + row.tcp + " listo";
+        await refrescar();
+        paintDetalle(await api("/api/puertos/" + row.tcp + "/comprobar"));
+      } catch (err) {
+        msg.textContent = err.message;
+      } finally {
+        ocupado = false;
+      }
+    }
     function showLogin(text) {
       document.getElementById("login").hidden = false;
       document.getElementById("app").hidden = true;
@@ -627,13 +864,18 @@ PAGE = """<!DOCTYPE html>
         body.appendChild(tr);
       }
     }
+    async function refrescar() {
+      paint(await api("/api/estado"));
+      paintHist(await api("/api/historial"));
+      if (abierto) paintDetalle(await api("/api/puertos/" + abierto + "/comprobar"));
+    }
     async function load() {
       try {
         yo = await api("/api/yo");
         document.getElementById("login").hidden = true;
         document.getElementById("app").hidden = false;
         document.getElementById("who").textContent = yo.usuario + " · " + yo.rol;
-        paint(await api("/api/estado"));
+        await refrescar();
         await loadUsers();
       } catch (err) {
         showLogin(err.message === "entra primero" ? "" : err.message);
@@ -674,7 +916,8 @@ PAGE = """<!DOCTYPE html>
           rol: document.getElementById("newRol").value,
         });
       }
-      if (path !== "/api/yo" && path !== "/api/usuarios") msg.textContent = path + " …";
+      const callado = path === "/api/yo" || path === "/api/usuarios" || path === "/api/estado" || path === "/api/historial" || path.startsWith("/api/tareas/") || (path.indexOf("/comprobar") !== -1 && path.indexOf("registrar=1") === -1);
+      if (!callado) msg.textContent = path + " …";
       const r = await fetch(path, opts);
       const data = await r.json();
       if (!r.ok) throw new Error(data.error || r.statusText);
@@ -684,6 +927,11 @@ PAGE = """<!DOCTYPE html>
       try { const row = await api("/api/nuevo", "POST"); msg.textContent = "Creado TCP " + row.tcp + " serial " + row.serial + ". Actívalo cuando el puerto esté libre."; load(); }
       catch (err) { msg.textContent = err.message; }
     };
+    setInterval(() => {
+      if (!yo || ocupado || window.__refrescando) return;
+      window.__refrescando = true;
+      refrescar().catch(() => {}).finally(() => { window.__refrescando = false; });
+    }, 5000);
     load();
   </script>
 </body>
@@ -737,11 +985,14 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(raw)
             return
-        if self.exigir() is None:
+        quien = self.exigir()
+        if quien is None:
             return
+        parsed = urlparse(self.path)
+        path = parsed.path
         try:
             if path == "/api/yo":
-                self.send_json(self.sesion())
+                self.send_json(quien)
                 return
             if path == "/api/usuarios":
                 if self.exigir(superadmin=True) is None:
@@ -756,9 +1007,28 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/estado":
                 self.send_json(estado())
                 return
+            if path == "/api/historial":
+                self.send_json(historial())
+                return
+            match = re.fullmatch(r"/api/tareas/([0-9a-f]{16})", path)
+            if match:
+                job = JOBS.get(match.group(1))
+                if not job:
+                    self.send_json({"error": "no existe"}, 404)
+                    return
+                self.send_json(job)
+                return
             match = re.fullmatch(r"/api/puertos/(\d+)/comprobar", path)
             if match:
-                self.send_json(comparar(int(match.group(1))))
+                data = comparar(int(match.group(1)))
+                if "1" in parse_qs(parsed.query).get("registrar", []):
+                    marca = data.get("veredicto") or ""
+                    if data.get("igual") is True:
+                        marca += " · conteos iguales"
+                    elif data.get("igual") is False:
+                        marca += " · conteos distintos"
+                    anotar(quien["usuario"], "comprobar", int(match.group(1)), True, marca)
+                self.send_json(data)
                 return
         except Exception as exc:
             self.send_json({"error": str(exc)}, 400)
@@ -799,17 +1069,18 @@ class Handler(BaseHTTPRequestHandler):
                 return
             with LOCK:
                 if path == "/api/nuevo":
-                    self.send_json(crear())
+                    creado = crear()
+                    anotar(quien["usuario"], "nuevo", creado.get("tcp"), True, json.dumps(creado, default=str)[:400])
+                    self.send_json(creado)
                     return
-                match = re.fullmatch(r"/api/puertos/(\d+)/(copiar|activar)", path)
-                if not match:
-                    self.send_json({"error": "no existe"}, 404)
-                    return
-                tcp = int(match.group(1))
-                if match.group(2) == "copiar":
-                    self.send_json(copiar(tcp))
-                else:
-                    self.send_json(activar(tcp))
+            match = re.fullmatch(r"/api/puertos/(\d+)/(copiar|activar|desactivar)", path)
+            if not match:
+                self.send_json({"error": "no existe"}, 404)
+                return
+            tcp = int(match.group(1))
+            accion = match.group(2)
+            fn = {"copiar": copiar, "activar": activar, "desactivar": desactivar}[accion]
+            self.send_json(lanzar(quien["usuario"], accion, tcp, lambda fn=fn, tcp=tcp: fn(tcp)))
         except Exception as exc:
             self.send_json({"error": str(exc)}, 400)
 

@@ -176,9 +176,9 @@ Pasos, por rama:
 
 1. Abrir `http://<ip-del-servidor>:19690` y entrar. La primera cuenta es `superadmin` / `superadmin2026`. El superadmin crea o desactiva otros usuarios desde la misma pantalla. Un admin opera los puertos y no administra cuentas. Las claves quedan hasheadas en `manejador/data/` y no se versionan.
 2. **Copiar.** El manejador hace `mongodump` del contenedor viejo y `mongorestore` en la Mongo nueva, con el mismo nombre de base. Si esa base ya tiene tramas, no la pisa.
-3. **Comprobar.** Muestra las tramas del contenedor viejo y las de la base nueva. Tienen que ser el mismo número. También sessions, y si existen `saasa_envios`, `starcool_envios`, `client_users`, `tk_intervals` o `connect_tx`.
-4. Apagar **solo** el Compose viejo de ese TCP (`docker compose down` en la carpeta vieja). Los otros ocho siguen.
-5. **Activar.** El manejador no enciende el profile si el TCP, el serial, el backend o el bridge siguen tomados por un contenedor que no es `proyecto_general-*`. Si están libres, hace `docker compose --profile <tcp> up -d` de ese backend, puente, serial y Ztrack.
+3. **Comprobar.** Abre el conteo de la Mongo vieja y el de este proyecto, colección por colección, y dice quién publica el TCP. Está en este proyecto solo si el contenedor empieza por `proyecto_general-` (el nombre real termina en `-1`, por ejemplo `proyecto_general-bridge_9921-1`) y `/api/health` del backend responde la base de esa rama.
+4. Apagar **solo** el Compose viejo de ese TCP (`docker compose down` en la carpeta vieja). Los otros ocho siguen. **Desactivar** en el manejador no toca ese Compose: apaga solo backend, puente, serial y Ztrack de ese TCP dentro de `proyecto_general`.
+5. **Activar.** El manejador no enciende el profile si el TCP, el serial, el backend o el bridge los publica un contenedor que no es `proyecto_general-<servicio>_<tcp>-1`. Si están libres, o si ya son de este proyecto, hace `docker compose --profile <tcp> up -d` de ese backend, puente, serial y Ztrack.
 6. Entrar al serial de ese puerto y ver una trama conocida. `curl` a su backend tiene que decir la base de esa rama.
 
 Orden: USA 9913, gasificado 9916, madurador 9917, USA 9921, TK 9915, Starcool 9914, carne 9912, SAASA 9911, pollo 9910.
