@@ -1,0 +1,346 @@
+"""
+Homologación POLLO → JSON estándar (datos_homologar.md).
+
+Parseo puro, sin I/O. El envío HTTP vive en main.py para no bloquear el socket 9915.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+from datetime import datetime, timezone
+from typing import Any
+from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
+
+OP_SENSOR = "82A700"
+OP_CONTROL = "82A701"
+OP_IO = "82A702"
+OP_CAPTION = "82A703"
+OP_ALARM = "82A706"
+OPS_STANDARD = (OP_SENSOR, OP_CONTROL, OP_ALARM)
+D0X_RE = re.compile(r"^d\d{2}$", re.IGNORECASE)
+
+
+def env_enabled() -> bool:
+    raw = (os.getenv("HOMOLOGATE_ENABLED", "1") or "1").strip().lower()
+    return raw not in {"0", "false", "no", "off"}
+
+
+TK_URL_DEFAULT = "http://161.132.53.51:9050/TermoKing/"
+TK_CMD_D02 = "1B0204000082A71000CAE91B04"
+TK_CMD_D03 = "1B0204000082A71001DAC81B04"
+TK_GAP_S = 5.0
+TK_PERIOD_S = 60.0
+POLL_MINUTES_MIN = 1
+POLL_MINUTES_MAX = 60
+
+
+def parse_poll_minutes(value: Any) -> int:
+    """Minutos entre las dos consultas que arman el JSON. De 1 a 60."""
+    try:
+        minutes = int(value)
+    except (TypeError, ValueError):
+        raise ValueError("el intervalo debe ser un número de minutos")
+    if minutes < POLL_MINUTES_MIN or minutes > POLL_MINUTES_MAX:
+        raise ValueError(
+            f"el intervalo va de {POLL_MINUTES_MIN} a {POLL_MINUTES_MAX} minutos"
+        )
+    return minutes
+
+
+def poll_minutes_for(general: int, overrides: dict[str, int], imei: str | None) -> int:
+    """Minutos de este IMEI, o el general si no tiene valor propio."""
+    key = "".join(ch for ch in str(imei or "") if ch.isdigit())
+    if key and key in overrides:
+        return int(overrides[key])
+    return int(general)
+
+
+def env_url() -> str:
+    return (os.getenv("HOMOLOGATE_URL", "") or "").strip()
+
+
+def tk_url() -> str:
+    return env_url() or TK_URL_DEFAULT
+
+
+def env_unit() -> str:
+    return (os.getenv("HOMOLOGATE_UNIT", "UNIT111") or "UNIT111").strip() or "UNIT111"
+
+
+def env_timeout() -> float:
+    try:
+        return max(1.0, float(os.getenv("HOMOLOGATE_TIMEOUT_S", "5")))
+    except ValueError:
+        return 5.0
+
+
+def env_retries() -> int:
+    try:
+        return max(1, min(int(os.getenv("HOMOLOGATE_RETRIES", "3")), 8))
+    except ValueError:
+        return 3
+
+
+def env_dedup_s() -> int:
+    try:
+        return max(0, min(int(os.getenv("HOMOLOGATE_DEDUP_S", "30")), 600))
+    except ValueError:
+        return 30
+
+
+def env_queue_interval_s() -> float:
+    try:
+        return max(0.0, min(float(os.getenv("HOMOLOGATE_QUEUE_INTERVAL_S", "5")), 120))
+    except ValueError:
+        return 5.0
+
+
+def env_tz() -> ZoneInfo:
+    name = (os.getenv("HOMOLOGATE_TZ", "America/Lima") or "America/Lima").strip()
+    try:
+        return ZoneInfo(name)
+    except Exception:
+        return ZoneInfo("America/Lima")
+
+
+def hour_key(ts: str | None) -> str:
+    """Misma clave que el frontend: YYYY-MM-DD HH:00 en zona local (Lima)."""
+    if not ts:
+        return "desconocida"
+    raw = str(ts).replace("Z", "+00:00")
+    try:
+        dt = datetime.fromisoformat(raw)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        local = dt.astimezone(env_tz())
+        return f"{local.year:04d}-{local.month:02d}-{local.day:02d} {local.hour:02d}:00"
+    except Exception:
+        return "desconocida"
+
+
+def date_key(ts: str | None) -> str:
+    """YYYY-MM-DD en zona local (Lima), alineado con hour_key."""
+    hk = hour_key(ts)
+    return hk[:10] if len(hk) >= 10 and hk != "desconocida" else "desconocida"
+
+
+def destination_host(url: str | None = None) -> str | None:
+    target = url if url is not None else env_url()
+    if not target:
+        return None
+    try:
+        return urlparse(target).netloc or None
+    except Exception:
+        return None
+
+
+def split_json_objects(raw: str) -> list[dict[str, Any]]:
+    """Parte JSON concatenados (`}{`) con contador de llaves."""
+    text = str(raw or "")
+    if "{" not in text:
+        return []
+    objs: list[dict[str, Any]] = []
+    depth = 0
+    start = -1
+    in_str = False
+    escape = False
+    for i, ch in enumerate(text):
+        if in_str:
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+            continue
+        if ch == "{":
+            if depth == 0:
+                start = i
+            depth += 1
+        elif ch == "}":
+            if depth <= 0:
+                continue
+            depth -= 1
+            if depth == 0 and start >= 0:
+                chunk = text[start : i + 1]
+                try:
+                    parsed = json.loads(chunk)
+                except json.JSONDecodeError:
+                    parsed = None
+                if isinstance(parsed, dict):
+                    objs.append(parsed)
+                start = -1
+    return objs
+
+
+def normalize_hex(value: Any) -> str:
+    return re.sub(r"[\s:]", "", str(value or "")).upper()
+
+
+def has_d0x(obj: dict[str, Any]) -> bool:
+    return any(isinstance(k, str) and D0X_RE.match(k) for k in obj)
+
+
+def index_opcodes(obj: dict[str, Any]) -> dict[str, str]:
+    """Opcode → valor hex original (sin remapear por nombre d0x)."""
+    found: dict[str, str] = {}
+    for value in obj.values():
+        if not isinstance(value, str):
+            continue
+        hexv = normalize_hex(value)
+        if not hexv:
+            continue
+        for op in (OP_SENSOR, OP_CONTROL, OP_IO, OP_CAPTION, OP_ALARM):
+            if op in hexv and op not in found:
+                found[op] = hexv
+    return found
+
+
+def payload_hash(payload: dict[str, Any]) -> str:
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def build_standard(obj: dict[str, Any], unit: str | None = None) -> dict[str, Any] | None:
+    ident = obj.get("i")
+    if ident is None or str(ident).strip() == "":
+        return None
+    if not has_d0x(obj):
+        return None
+    ops = index_opcodes(obj)
+    sensor = ops.get(OP_SENSOR)
+    control = ops.get(OP_CONTROL)
+    if not sensor or not control:
+        return None
+    payload: dict[str, Any] = {
+        "i": str(ident),
+        "d01": unit or env_unit(),
+        "d02": sensor,
+        "d03": control,
+    }
+    alarm = ops.get(OP_ALARM)
+    if alarm:
+        payload["d08"] = alarm
+    return payload
+
+
+def classify_frame(doc: dict[str, Any]) -> dict[str, Any]:
+    """
+    Decide si un mensaje persistido debe generar POST.
+
+    status:
+      skip | incomplete | ready
+    """
+    direction = (doc.get("direction") or "rx").lower()
+    value_type = (doc.get("value_type") or "").lower()
+    raw = doc.get("text") or ""
+    result: dict[str, Any] = {
+        "status": "skip",
+        "reason": "",
+        "objects": 0,
+        "opcodes": [],
+        "payload": None,
+        "payload_hash": None,
+    }
+
+    if direction != "rx":
+        result["reason"] = "not_rx"
+        return result
+    if value_type == "tcp_header":
+        result["reason"] = "tcp_header"
+        return result
+    if not str(raw).strip():
+        result["reason"] = "empty_text"
+        return result
+
+    objects = split_json_objects(raw)
+    result["objects"] = len(objects)
+    if not objects:
+        result["reason"] = "no_json"
+        return result
+
+    data_objs = [o for o in objects if has_d0x(o)]
+    if not data_objs:
+        result["reason"] = "status_rs"
+        return result
+
+    # Un POST por frame: primer objeto de datos completo
+    incomplete = False
+    for obj in data_objs:
+        ops = index_opcodes(obj)
+        result["opcodes"] = sorted(ops.keys())
+        if not obj.get("i"):
+            incomplete = True
+            result["reason"] = "missing_i"
+            continue
+        payload = build_standard(obj)
+        if payload:
+            result["status"] = "ready"
+            result["reason"] = "ok"
+            result["payload"] = payload
+            result["payload_hash"] = payload_hash(payload)
+            return result
+        incomplete = True
+        result["reason"] = "incomplete_opcodes"
+
+    if incomplete:
+        result["status"] = "incomplete"
+    return result
+
+
+def _ascii_digits(hex_pairs: str) -> str | None:
+    raw = str(hex_pairs or "")
+    if not raw or len(raw) % 2:
+        return None
+    try:
+        text = bytes.fromhex(raw).decode("ascii")
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not text.isdigit() or not 14 <= len(text) <= 17:
+        return None
+    return text
+
+
+_TK_OP_RE = re.compile(r"82a7[0-9a-f]{2}|8219[0-9a-f]{2}|0202|0203|0208")
+
+
+def tk_reply_opcode(payload: str | None) -> str | None:
+    """Código de respuesta dentro de la trama: 82a700, 82a706, 821931, 0202…"""
+    match = _TK_OP_RE.search(str(payload or "").lower())
+    return match.group(0) if match else None
+
+
+def parse_tk_rx(hex_str: str | None) -> dict[str, Any] | None:
+    """IMEI en ASCII-hex, separador ffffffff, y el bloque de respuesta del controlador."""
+    blob = re.sub(r"[^0-9a-fA-F]", "", str(hex_str or "")).lower()
+    if not blob:
+        return None
+    marker = "ffffffff"
+    idx = blob.find(marker)
+    if idx >= 0 and idx % 2 == 0:
+        imei = _ascii_digits(blob[:idx])
+        payload = blob[idx + len(marker) :]
+        opcode = tk_reply_opcode(payload)
+        if imei or payload:
+            return {"imei": imei, "payload": payload, "opcode": opcode}
+    imei = _ascii_digits(blob)
+    if imei:
+        return {"imei": imei, "payload": "", "opcode": None}
+    return None
+
+
+def build_tk_payload(imei: str, d02: str, d03: str, unit: str | None = None) -> dict[str, Any]:
+    return {
+        "i": str(imei),
+        "d01": unit or env_unit(),
+        "d02": str(d02 or "").lower(),
+        "d03": str(d03 or "").lower(),
+        "d08": "",
+    }

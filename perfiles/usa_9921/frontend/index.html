@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Ztrack — TEST_4G</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Outfit:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="is-login">
+  <div class="bg"></div>
+
+  <section id="appLogin" class="login-screen">
+    <form id="loginForm" class="login-card" autocomplete="on">
+      <p class="login-brand">Ztrack Monitor</p>
+      <p class="login-sub">Diagnóstico serial · superadmin · POLLO_BEBE</p>
+      <label>Usuario
+        <input id="loginUser" type="text" inputmode="email" autocomplete="username" required />
+      </label>
+      <label>Contraseña
+        <input id="loginPass" type="password" autocomplete="current-password" required />
+      </label>
+      <label class="login-check">
+        <input id="loginRemember" type="checkbox" checked />
+        Mantener la sesión iniciada
+      </label>
+      <p id="loginError" class="login-error" hidden>Usuario o contraseña incorrectos.</p>
+      <button type="submit" id="loginBtn" class="btn primary login-btn">Iniciar sesión</button>
+      <p class="login-hint">
+        <strong>superadmin</strong> / superadmin → serial<br />
+        Operación (admin / monitor) → <a href="http://localhost:8455">Ztrack :8455</a>
+      </p>
+    </form>
+  </section>
+
+  <div id="shellClient" hidden>
+    <header class="top client-top">
+      <div class="brand">
+        <span class="brand-mark">Ztrack</span>
+        <span class="brand-sub" id="clientIdent">POLLO_BEBE</span>
+      </div>
+      <div class="status-row">
+        <span id="clientDot" class="dot off"></span>
+        <span id="clientFresh">—</span>
+        <span id="clientRole" class="badge">—</span>
+        <button type="button" id="btnLogoutClient" class="btn ghost">Salir</button>
+      </div>
+    </header>
+    <nav class="tabs" id="clientTabs" role="tablist">
+      <button type="button" class="tab active" data-ctab="live">Principal <small>clima de la carga</small></button>
+      <button type="button" class="tab" data-ctab="cfg" id="tabCfg">Configuración <small>temp · humedad · CO₂</small></button>
+    </nav>
+    <div class="client-body">
+      <p id="clientBanner" class="cmd-banner">Cargando datos de la cámara…</p>
+      <section id="cpanelLive" class="client-panel">
+        <div id="clientAir" class="status-kpis"></div>
+        <h3 class="client-h">Zonas de carga (USDA)</h3>
+        <div id="clientZones" class="status-kpis"></div>
+        <h3 class="client-h">Atmósfera y ventilación</h3>
+        <div id="clientAtmo" class="status-kpis"></div>
+        <h3 class="client-h">Relés (solo lectura)</h3>
+        <div id="clientRelays" class="status-kpis"></div>
+      </section>
+      <section id="cpanelCfg" class="client-panel" hidden>
+        <p class="hint">Solo consignas. Relés y reglas viven en la cuenta superadmin.</p>
+        <div class="cmd-card">
+          <label>Temperatura °C <input id="cfgTemp" type="number" step="0.1" min="18" max="32" /></label>
+          <p class="help">Recomendado pollito BB: 23–25 °C</p>
+        </div>
+        <div class="cmd-card">
+          <label>Humedad % <input id="cfgHum" type="number" step="1" min="20" max="90" /></label>
+        </div>
+        <div class="cmd-card">
+          <label>CO₂ % <input id="cfgCo2" type="number" step="0.1" min="0" max="5" /></label>
+          <p class="help">Misma unidad que la cámara</p>
+        </div>
+        <p id="cfgHint" class="hint"></p>
+        <div class="cmd-row">
+          <button type="button" id="cfgDiscard" class="btn ghost">Descartar</button>
+          <button type="button" id="cfgApply" class="btn primary">Aplicar consignas</button>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <div id="shellSerial" hidden>
+  <header class="top">
+    <div class="brand">
+      <span class="brand-mark">TEST_4G</span>
+      <span class="brand-sub">Monitor TCP · Tramas HEX · Puerto 9921</span>
+    </div>
+    <div class="status-row">
+      <span id="wsDot" class="dot off" title="WebSocket"></span>
+      <span id="wsLabel">WS…</span>
+      <span class="badge">superadmin</span>
+      <button type="button" id="btnSweep" class="btn ghost">Limpiar huérfanas</button>
+      <button type="button" id="btnLogoutSerial" class="btn ghost">Salir</button>
+    </div>
+  </header>
+
+  <div id="homoQueueBar" class="queue-bar">
+    <span id="homoQueueText">Cola homologación: inactiva</span>
+    <button type="button" id="btnHomoScan" class="btn ghost">Explorar homologables</button>
+    <button type="button" id="btnHomoEnqueueAll" class="btn primary" disabled>Encolar visibles</button>
+    <button type="button" id="btnHomoClear" class="btn ghost">Vaciar cola</button>
+  </div>
+
+  <nav class="tabs" role="tablist">
+    <button type="button" class="tab active" data-tab="serial" role="tab" aria-selected="true">
+      Serial en vivo
+      <small>últimas 100 · scroll interno</small>
+    </button>
+    <button type="button" class="tab" data-tab="history" role="tab" aria-selected="false">
+      Histórico por hora
+      <small>tramas recientes</small>
+    </button>
+    <button type="button" class="tab" data-tab="archive" role="tab" aria-selected="false">
+      Archivo por día
+      <small>buscar días anteriores</small>
+    </button>
+    <button type="button" class="tab" data-tab="sent" role="tab" aria-selected="false">
+      Enviadas
+      <small>vivo + histórico · POST</small>
+    </button>
+    <button type="button" class="tab" data-tab="status" role="tab" aria-selected="false">
+      Seguimiento
+      <small>decodificado · por fecha</small>
+    </button>
+    <button type="button" class="tab" data-tab="cmd" role="tab" aria-selected="false">
+      Comandos
+      <small>constructor · cola · ventanas</small>
+    </button>
+    <button type="button" class="tab" data-tab="reglas" role="tab" aria-selected="false">
+      Reglas
+      <small>IF / ELSE · acciones con tiempo</small>
+    </button>
+  </nav>
+
+  <main class="layout">
+    <aside class="panel devices">
+      <div class="panel-head">
+        <h2>Dispositivos</h2>
+        <span id="devCount" class="badge">0</span>
+      </div>
+      <ul id="deviceList" class="device-list"></ul>
+      <p id="emptyDevices" class="empty">Ningún equipo conectado</p>
+    </aside>
+
+    <!-- SERIAL EN VIVO -->
+    <section class="panel monitor tab-panel active" id="panelSerial">
+      <div class="panel-head">
+        <h2 id="serialTitle">Serial en vivo</h2>
+        <span id="serialCount" class="badge">0 / 100</span>
+        <div class="filters">
+          <select id="serialView" aria-label="Vista de datos">
+            <option value="hex">Solo HEX</option>
+            <option value="ascii">Solo ASCII</option>
+            <option value="both" selected>HEX + ASCII</option>
+            <option value="all">HEX + ASCII + Dec</option>
+          </select>
+          <select id="exportFormat" aria-label="Formato exportación">
+            <option value="hex">Exportar HEX</option>
+            <option value="decimal">Exportar Decimal</option>
+            <option value="ascii">Exportar ASCII</option>
+            <option value="all" selected>Exportar todo</option>
+          </select>
+        </div>
+        <button type="button" id="btnExportSerial" class="btn primary">Exportar JSON</button>
+        <button type="button" id="btnRefreshSerial" class="btn ghost">Actualizar</button>
+        <button type="button" id="btnClearSerial" class="btn ghost">Limpiar</button>
+      </div>
+
+      <div id="serialTerm" class="term" aria-live="polite"></div>
+      <p id="emptySerial" class="empty show term-empty">Últimas 100 tramas en vivo. Todo se guarda en «Archivo por día».</p>
+
+      <form id="sendForm" class="send-bar">
+        <select id="encoding" aria-label="Codificación">
+          <option value="hex" selected>Hexadecimal</option>
+          <option value="string">String</option>
+          <option value="int">Int</option>
+        </select>
+        <input id="message" type="text" placeholder="Trama HEX… ej. AA55010A" autocomplete="off" />
+        <label class="chk">
+          <input type="checkbox" id="addCrLf" />
+          +CRLF
+        </label>
+        <button type="submit" class="btn primary">Enviar</button>
+      </form>
+      <p id="sendHint" class="hint">Selecciona un dispositivo (IP:puerto) para enviar o exportar.</p>
+    </section>
+
+    <!-- HISTÓRICO POR HORA -->
+    <section class="panel monitor tab-panel" id="panelHistory">
+      <div class="panel-head">
+        <h2 id="historyTitle">Histórico por hora</h2>
+        <div class="filters">
+          <select id="filterDir" aria-label="Dirección">
+            <option value="all">RX + TX</option>
+            <option value="rx">Solo RX</option>
+            <option value="tx">Solo TX</option>
+          </select>
+          <select id="filterType" aria-label="Tipo">
+            <option value="all">Todos</option>
+            <option value="hex">HEX</option>
+            <option value="tcp_header">Cabecera TCP</option>
+            <option value="string">String</option>
+            <option value="int">Int</option>
+          </select>
+          <select id="historyView" aria-label="Vista de datos">
+            <option value="hex">Columna HEX</option>
+            <option value="ascii">Columna ASCII</option>
+            <option value="both" selected>HEX + ASCII</option>
+          </select>
+          <select id="historyExportKind" aria-label="Formato de descarga">
+            <option value="json" selected>JSON</option>
+            <option value="csv">CSV</option>
+          </select>
+        </div>
+        <button type="button" id="btnExportHistory" class="btn primary">Descargar</button>
+        <button type="button" id="btnRefreshHistory" class="btn ghost">Actualizar</button>
+      </div>
+
+      <div id="historyHours" class="hours-wrap"></div>
+      <p id="emptyHistory" class="empty show">Sin histórico. Las tramas se agrupan por hora (YYYY-MM-DD HH:00).</p>
+      <p id="historyMeta" class="hint">—</p>
+    </section>
+
+    <!-- ARCHIVO POR DÍA -->
+    <section class="panel monitor tab-panel" id="panelArchive">
+      <div class="panel-head">
+        <h2 id="archiveTitle">Archivo por día</h2>
+        <div class="day-nav">
+          <button type="button" id="btnArchivePrev" class="btn ghost" title="Día anterior">◀</button>
+          <input type="date" id="archiveDate" aria-label="Fecha" />
+          <button type="button" id="btnArchiveNext" class="btn ghost" title="Día siguiente">▶</button>
+        </div>
+        <div class="filters">
+          <select id="archiveDir" aria-label="Dirección">
+            <option value="all">RX + TX</option>
+            <option value="rx">Solo RX</option>
+            <option value="tx">Solo TX</option>
+          </select>
+          <select id="archiveType" aria-label="Tipo">
+            <option value="all">Todos</option>
+            <option value="hex">HEX</option>
+            <option value="tcp_header">Cabecera TCP</option>
+            <option value="string">String</option>
+            <option value="int">Int</option>
+          </select>
+          <select id="archiveView" aria-label="Vista de datos">
+            <option value="hex">Columna HEX</option>
+            <option value="ascii">Columna ASCII</option>
+            <option value="both" selected>HEX + ASCII</option>
+          </select>
+          <select id="archiveExportKind" aria-label="Formato de descarga">
+            <option value="json" selected>JSON</option>
+            <option value="csv">CSV</option>
+          </select>
+        </div>
+        <button type="button" id="btnExportArchive" class="btn primary">Descargar día</button>
+        <button type="button" id="btnRefreshArchive" class="btn ghost">Cargar día</button>
+      </div>
+
+      <div class="archive-layout">
+        <aside class="day-list-wrap">
+          <div class="day-list-head">Días con datos</div>
+          <ul id="archiveDayList" class="day-list"></ul>
+          <p id="emptyArchiveDays" class="empty show">Sin días guardados aún.</p>
+        </aside>
+        <div class="archive-content">
+          <div id="archiveHours" class="hours-wrap"></div>
+          <p id="emptyArchive" class="empty show">Elige un día para ver todas las tramas guardadas.</p>
+          <p id="archiveMeta" class="hint">Los datos no se borran — quedan en MongoDB.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ENVIADAS (homologación) -->
+    <section class="panel monitor tab-panel" id="panelSent">
+      <div class="panel-head">
+        <h2 id="sentTitle">Tramas enviadas</h2>
+        <span id="sentCount" class="badge">0</span>
+        <div class="filters">
+          <select id="sentStatus" aria-label="Estado">
+            <option value="all" selected>Todos los estados</option>
+            <option value="ok">Enviadas OK</option>
+            <option value="error">Error</option>
+            <option value="queued">En cola</option>
+          </select>
+          <select id="sentSource" aria-label="Origen">
+            <option value="all" selected>Vivo + histórico</option>
+            <option value="live">Solo en vivo</option>
+            <option value="queue">Solo histórico (cola)</option>
+          </select>
+        </div>
+        <button type="button" id="btnRefreshSent" class="btn primary">Actualizar</button>
+      </div>
+      <div id="sentWrap" class="hours-wrap">
+        <table class="capture-table" id="sentTable">
+          <thead>
+            <tr>
+              <th>Envío</th>
+              <th>Origen</th>
+              <th>Estado</th>
+              <th>i</th>
+              <th>Hora trama</th>
+              <th>HTTP</th>
+              <th>JSON estándar</th>
+            </tr>
+          </thead>
+          <tbody id="sentBody"></tbody>
+        </table>
+      </div>
+      <p id="emptySent" class="empty show">Aún no hay envíos. Las tramas en vivo y las encoladas del histórico aparecen aquí cuando se POST-ean.</p>
+      <p id="sentMeta" class="hint">—</p>
+    </section>
+
+    <!-- SEGUIMIENTO -->
+    <section class="panel monitor tab-panel" id="panelStatus">
+      <div class="panel-head">
+        <h2 id="statusTitle">Seguimiento</h2>
+        <span id="statusBadge" class="badge">—</span>
+        <div class="day-nav">
+          <button type="button" id="btnStatusPrev" class="btn ghost" title="Día anterior">◀</button>
+          <input type="date" id="statusDate" aria-label="Fecha" />
+          <button type="button" id="btnStatusNext" class="btn ghost" title="Día siguiente">▶</button>
+        </div>
+        <div class="filters">
+          <select id="statusKind" aria-label="Tipo">
+            <option value="all" selected>Todos</option>
+            <option value="info">INFO (pantalla)</option>
+            <option value="relay">RELAY (control)</option>
+            <option value="mp5000">MP-5000</option>
+          </select>
+        </div>
+        <button type="button" id="btnRefreshStatus" class="btn primary">Cargar día</button>
+      </div>
+      <div class="archive-layout">
+        <aside class="day-list-wrap">
+          <div class="day-list-head">Días con seguimiento</div>
+          <ul id="statusDayList" class="day-list"></ul>
+          <p id="emptyStatusDays" class="empty show">Sin días decodificados aún.</p>
+          <details class="relay-names" id="relayNamesBox">
+            <summary>Nombres de relé</summary>
+            <p class="hint">Predeterminado «libre». Editables por cámara.</p>
+            <div id="relayNamesForm"></div>
+            <button type="button" id="btnSaveRelayNames" class="btn primary">Guardar nombres</button>
+            <p id="relayNamesHint" class="hint">—</p>
+          </details>
+        </aside>
+        <div class="archive-content">
+          <div id="statusKpis" class="status-kpis"></div>
+          <div id="statusHours" class="hours-wrap"></div>
+          <p id="emptyStatus" class="empty show">INFO, RELAY y MP-5000 se guardan como JSON aparte al llegar la trama. Consulta por fecha.</p>
+          <p id="statusMeta" class="hint">Tabla seguimiento · INFO pantalla · RELAY control · MP-5000 equipo</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- COMANDOS -->
+    <section class="panel monitor tab-panel" id="panelCmd">
+      <div class="panel-head">
+        <h2 id="cmdTitle">Comandos</h2>
+        <span id="cmdOnline" class="badge">—</span>
+        <span id="cmdWindow" class="badge">ventana —</span>
+        <button type="button" id="btnRefreshCmd" class="btn primary">Actualizar</button>
+        <button type="button" id="btnClearCmd" class="btn ghost">Limpiar pendientes</button>
+      </div>
+      <p id="cmdBanner" class="cmd-banner">Selecciona un equipo en línea. Si no hay sesión, el comando queda como referencia (se cancela a las 2 h).</p>
+      <div class="cmd-layout">
+        <div class="cmd-col">
+          <h3>Pantalla / equipo (último seguimiento)</h3>
+          <div id="cmdScreen" class="status-kpis"></div>
+          <h3>Setpoints MP-5000</h3>
+          <p class="hint">El valor se escribe en unidades reales. El <code>fp</code> lo aplica el constructor. Un comando por ventana libre (V1 tras RELAY_DATA, V2 tras INFO).</p>
+          <div id="cmdFields"></div>
+          <h3>Acciones</h3>
+          <div id="cmdActions"></div>
+        </div>
+        <div class="cmd-col">
+          <h3>Relés RELAY001 (0 = ON, 1 = OFF)</h3>
+          <p class="hint">Se arma el string de 10 bits a partir del estado actual. Cambia solo lo necesario.</p>
+          <div id="cmdRelays"></div>
+          <div class="cmd-row">
+            <code id="cmdRelayBits">1111111111</code>
+            <button type="button" id="btnEnqueueRelay" class="btn primary">Encolar relés</button>
+          </div>
+          <h3>Salida analógica SET_POT</h3>
+          <p class="hint">Un entero 0–1000 = 0–10 V. Aún no está confirmado si mueve 1 o 4 canales.</p>
+          <div class="cmd-row">
+            <label>Voltios <input id="cmdPotV" type="number" min="0" max="10" step="0.1" value="0" /></label>
+            <span id="cmdPotHint" class="mono">n=0 · 0%</span>
+            <button type="button" id="btnEnqueuePot" class="btn primary">Encolar pot</button>
+          </div>
+          <h3>Cola y referencias</h3>
+          <div id="cmdQueue" class="cmd-queue"></div>
+          <h3>Registro de envíos</h3>
+          <div id="cmdSentWrap" class="hours-wrap">
+            <table class="capture-table" id="cmdSentTable">
+              <thead>
+                <tr>
+                  <th>Hora</th>
+                  <th>Estado</th>
+                  <th>Etiqueta</th>
+                  <th>rs</th>
+                  <th>Ventana</th>
+                </tr>
+              </thead>
+              <tbody id="cmdSentBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <p id="cmdMeta" class="hint">Constructor didáctico · cola solo en línea · referencia si no hay sesión · TTL 2 h</p>
+    </section>
+
+    <!-- REGLAS / PANTALLA_CMD (generador condicionales) -->
+    <section class="panel monitor tab-panel" id="panelReglas">
+      <div class="panel-head">
+        <h2 id="reglasTitle">Reglas</h2>
+        <span id="reglasOnline" class="badge">—</span>
+        <button type="button" id="btnRefreshReglas" class="btn primary">Actualizar</button>
+      </div>
+      <p id="reglasBanner" class="cmd-banner">Programa IF/ELSE de pantalla. Acciones con tiempo (no consignas). Comparte la cola FIFO de Comandos: el primero encolado sale primero.</p>
+
+      <div class="reglas-scroll">
+        <div id="reglasLive" class="reglas-live"></div>
+
+        <fieldset class="reglas-box">
+          <legend>Nueva condicional</legend>
+          <div class="reglas-grid">
+            <label>Entrada
+              <select id="rgEntrada"></select>
+            </label>
+            <label>Operador
+              <select id="rgOperador"></select>
+            </label>
+            <label>Valor
+              <span class="reglas-val">
+                <input id="rgValor" type="number" step="0.1" value="22.0" />
+                <span id="rgUnidad" class="hint">°C</span>
+              </span>
+            </label>
+            <label>Salida
+              <select id="rgSalida"></select>
+            </label>
+            <label>Estado
+              <select id="rgEstadoCombo"></select>
+              <input id="rgEstadoNum" type="number" min="0" max="100" step="1" value="0" hidden />
+            </label>
+            <p id="rgRango" class="hint reglas-span">Lógica invertida: 0 activa, 1 apaga</p>
+            <label>Tiempo (s)
+              <input id="rgTiempo" type="number" min="0" max="65534" step="1" value="5" />
+            </label>
+            <label class="reglas-check">
+              <input id="rgPerm" type="checkbox" />
+              Permanente (FEFE)
+            </label>
+            <fieldset class="reglas-fmt">
+              <legend>Campos de 2 bytes</legend>
+              <label><input type="radio" name="rgModo" value="DEC" checked /> BCD (0220 = 22.0)</label>
+              <label><input type="radio" name="rgModo" value="HEX" /> HEX (00DC = 22.0)</label>
+            </fieldset>
+          </div>
+          <p id="rgPreview" class="reglas-preview">→</p>
+        </fieldset>
+
+        <div class="reglas-toolbar">
+          <button type="button" id="rgAddIf" class="btn primary">Agregar condicional</button>
+          <button type="button" id="rgAddElse" class="btn ghost">Agregar ELSE (53)</button>
+          <button type="button" id="rgAddEndif" class="btn ghost">Agregar FIN IF (51)</button>
+          <button type="button" id="rgUp" class="btn ghost">Subir</button>
+          <button type="button" id="rgDown" class="btn ghost">Bajar</button>
+          <button type="button" id="rgDel" class="btn ghost">Eliminar</button>
+          <button type="button" id="rgClear" class="btn ghost">Limpiar todo</button>
+        </div>
+
+        <fieldset class="reglas-box">
+          <legend>Programa</legend>
+          <div class="hours-wrap">
+            <table class="capture-table" id="rgTable">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Descripción</th>
+                  <th>Código</th>
+                </tr>
+              </thead>
+              <tbody id="rgBody"></tbody>
+            </table>
+          </div>
+        </fieldset>
+
+        <fieldset class="reglas-box">
+          <legend>Trama a enviar</legend>
+          <div class="cmd-row">
+            <label>ID ("i") <input id="rgIdent" type="text" value="POLLO_BEBE" /></label>
+            <label>Prefijo <input id="rgPrefijo" type="text" value="PANTALLA_CMD:" readonly /></label>
+            <button type="button" id="rgEnqueue" class="btn primary">Encolar programa</button>
+            <button type="button" id="rgCopyJson" class="btn ghost">Copiar JSON</button>
+            <button type="button" id="rgCopyHex" class="btn ghost">Copiar HEX</button>
+          </div>
+          <pre id="rgOut" class="reglas-out">(sin condicionales)</pre>
+        </fieldset>
+
+        <fieldset class="reglas-box">
+          <legend>Cola compartida (FIFO · misma línea que Comandos)</legend>
+          <div id="rgQueue" class="cmd-queue"></div>
+        </fieldset>
+      </div>
+      <p id="reglasMeta" class="hint">PANTALLA_CMD · acciones temporizadas · no reemplaza MP-5000 ni SET_RELE · motores = 4 analógicas RELAY</p>
+    </section>
+  </main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

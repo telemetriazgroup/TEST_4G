@@ -1,92 +1,519 @@
-name: test_4g_madurador_miami
+name: proyecto_general
+
+# Unico despliegue. El codigo de cada rama esta en perfiles/.
+# Mongo no publica 27017 ni ningun puerto al host.
+# docker compose up  levanta solo mongo y el manejador (127.0.0.1:19690).
+# Cada TCP esta en un profile y se enciende desde el manejador, uno por uno.
 
 services:
-  port_cleaner:
-    image: docker:27-cli
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - ./port_cleaner/clean.sh:/clean.sh:ro
-    entrypoint: ["/bin/sh", "/clean.sh"]
-    environment:
-      CLEAN_PORT: "9917"
-    restart: "no"
-
   mongo:
     image: mongo:7
-    ports:
-      - "29024:27017"
+    command: ["mongod", "--wiredTigerCacheSizeGB", "0.5"]
     volumes:
-      - mongo_data_9917:/data/db
+      - mongo_data:/data/db
+    networks: [interna]
     restart: unless-stopped
 
-  backend:
-    build: ./backend
-    ports:
-      - "19702:19702"
+  backend_9910:
+    profiles: ["9910"]
+    build: ./perfiles/pollo/backend
     environment:
       MONGO_URL: mongodb://mongo:27017
-      MONGO_DB: test_4g_9917
-      BRIDGE_URL: http://tcp_bridge:19802
-      HOMOLOGATE_URL: ${HOMOLOGATE_URL:-}
-      HOMOLOGATE_UNIT: ${HOMOLOGATE_UNIT:-UNIT111}
-      HOMOLOGATE_TIMEOUT_S: ${HOMOLOGATE_TIMEOUT_S:-5}
-      HOMOLOGATE_ENABLED: ${HOMOLOGATE_ENABLED:-1}
-      HOMOLOGATE_RETRIES: ${HOMOLOGATE_RETRIES:-3}
-      HOMOLOGATE_DEDUP_S: ${HOMOLOGATE_DEDUP_S:-30}
-      HOMOLOGATE_QUEUE_INTERVAL_S: ${HOMOLOGATE_QUEUE_INTERVAL_S:-5}
-      HOMOLOGATE_TZ: ${HOMOLOGATE_TZ:-America/Lima}
-    depends_on:
-      - mongo
+      MONGO_DB: test_4g
+      BRIDGE_URL: http://bridge_9910:8081
+    ports:
+      - "9081:9081"
+    depends_on: [mongo]
+    networks: [interna]
     restart: unless-stopped
 
-  tcp_bridge:
-    build: ./tcp_bridge
-    ports:
-      - "9917:9917"
-      - "19802:19802"
+  bridge_9910:
+    profiles: ["9910"]
+    build: ./perfiles/pollo/tcp_bridge
     environment:
-      TCP_PORT: "9917"
-      HTTP_PORT: "19802"
-      BACKEND_URL: http://backend:19702
+      TCP_PORT: "9910"
+      HTTP_PORT: "8081"
+      BACKEND_URL: http://backend_9910:9081
       IDLE_TIMEOUT_S: "300"
       ORPHAN_SWEEP_S: "30"
       FORWARD_LEGACY: "0"
-    depends_on:
-      port_cleaner:
-        condition: service_completed_successfully
-      backend:
-        condition: service_started
+    ports:
+      - "9910:9910"
+      - "8081:8081"
+    depends_on: [backend_9910]
+    networks: [interna]
     restart: unless-stopped
 
-  frontend:
-    build: ./frontend
+  serial_9910:
+    profiles: ["9910"]
+    build: ./perfiles/pollo/frontend
+    ports:
+      - "8089:8089"
+    depends_on: [backend_9910]
+    networks: [interna]
+    restart: unless-stopped
+
+  ztrack_9910:
+    profiles: ["9910"]
+    build:
+      context: ./perfiles/pollo/ztrack
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ""
+        VITE_SERIAL_URL: http://localhost:8089
+    ports:
+      - "8444:8444"
+    depends_on: [backend_9910]
+    networks: [interna]
+    restart: unless-stopped
+
+  backend_9911:
+    profiles: ["9911"]
+    build: ./perfiles/saasa/backend
+    environment:
+      MONGO_URL: mongodb://mongo:27017
+      MONGO_DB: test_4g_9911
+      BRIDGE_URL: http://bridge_9911:8082
+    ports:
+      - "9082:9082"
+    depends_on: [mongo]
+    networks: [interna]
+    restart: unless-stopped
+
+  bridge_9911:
+    profiles: ["9911"]
+    build: ./perfiles/saasa/tcp_bridge
+    environment:
+      TCP_PORT: "9911"
+      HTTP_PORT: "8082"
+      BACKEND_URL: http://backend_9911:9082
+      IDLE_TIMEOUT_S: "300"
+      ORPHAN_SWEEP_S: "30"
+      FORWARD_LEGACY: "0"
+    ports:
+      - "9911:9911"
+      - "8082:8082"
+    depends_on: [backend_9911]
+    networks: [interna]
+    restart: unless-stopped
+
+  serial_9911:
+    profiles: ["9911"]
+    build: ./perfiles/saasa/frontend
+    ports:
+      - "8090:8090"
+    depends_on: [backend_9911]
+    networks: [interna]
+    restart: unless-stopped
+
+  ztrack_9911:
+    profiles: ["9911"]
+    build:
+      context: ./perfiles/saasa/ztrack
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ""
+        VITE_SERIAL_URL: http://localhost:8090
+    ports:
+      - "8445:8445"
+    depends_on: [backend_9911]
+    networks: [interna]
+    restart: unless-stopped
+
+  backend_9912:
+    profiles: ["9912"]
+    build: ./perfiles/carne/backend
+    environment:
+      MONGO_URL: mongodb://mongo:27017
+      MONGO_DB: test_4g_9912
+      BRIDGE_URL: http://bridge_9912:8083
+      HOMOLOGATE_URL: http://161.132.53.51:9051/TermoKing/
+    ports:
+      - "9083:9083"
+    depends_on: [mongo]
+    networks: [interna]
+    restart: unless-stopped
+
+  bridge_9912:
+    profiles: ["9912"]
+    build: ./perfiles/carne/tcp_bridge
+    environment:
+      TCP_PORT: "9912"
+      HTTP_PORT: "8083"
+      BACKEND_URL: http://backend_9912:9083
+      IDLE_TIMEOUT_S: "300"
+      ORPHAN_SWEEP_S: "30"
+      FORWARD_LEGACY: "0"
+    ports:
+      - "9912:9912"
+      - "8083:8083"
+    depends_on: [backend_9912]
+    networks: [interna]
+    restart: unless-stopped
+
+  serial_9912:
+    profiles: ["9912"]
+    build: ./perfiles/carne/frontend
+    ports:
+      - "8091:8091"
+    depends_on: [backend_9912]
+    networks: [interna]
+    restart: unless-stopped
+
+  ztrack_9912:
+    profiles: ["9912"]
+    build:
+      context: ./perfiles/carne/ztrack
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ""
+        VITE_SERIAL_URL: http://localhost:8091
+    ports:
+      - "8446:8446"
+    depends_on: [backend_9912]
+    networks: [interna]
+    restart: unless-stopped
+
+  backend_9913:
+    profiles: ["9913"]
+    build: ./perfiles/usa/backend
+    environment:
+      MONGO_URL: mongodb://mongo:27017
+      MONGO_DB: test_4g_9913
+      BRIDGE_URL: http://bridge_9913:19801
+    ports:
+      - "19701:19701"
+    depends_on: [mongo]
+    networks: [interna]
+    restart: unless-stopped
+
+  bridge_9913:
+    profiles: ["9913"]
+    build: ./perfiles/usa/tcp_bridge
+    environment:
+      TCP_PORT: "9913"
+      HTTP_PORT: "19801"
+      BACKEND_URL: http://backend_9913:19701
+      IDLE_TIMEOUT_S: "300"
+      ORPHAN_SWEEP_S: "30"
+      FORWARD_LEGACY: "0"
+    ports:
+      - "9913:9913"
+      - "19801:19801"
+    depends_on: [backend_9913]
+    networks: [interna]
+    restart: unless-stopped
+
+  serial_9913:
+    profiles: ["9913"]
+    build: ./perfiles/usa/frontend
+    ports:
+      - "19601:19601"
+    depends_on: [backend_9913]
+    networks: [interna]
+    restart: unless-stopped
+
+  ztrack_9913:
+    profiles: ["9913"]
+    build:
+      context: ./perfiles/usa/ztrack
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ""
+        VITE_SERIAL_URL: http://localhost:19601
+    ports:
+      - "8447:8447"
+    depends_on: [backend_9913]
+    networks: [interna]
+    restart: unless-stopped
+
+  backend_9914:
+    profiles: ["9914"]
+    build: ./perfiles/starcool/backend
+    environment:
+      MONGO_URL: mongodb://mongo:27017
+      MONGO_DB: test_4g_9914
+      BRIDGE_URL: http://bridge_9914:8085
+    ports:
+      - "9085:9085"
+    depends_on: [mongo]
+    networks: [interna]
+    restart: unless-stopped
+
+  bridge_9914:
+    profiles: ["9914"]
+    build: ./perfiles/starcool/tcp_bridge
+    environment:
+      TCP_PORT: "9914"
+      HTTP_PORT: "8085"
+      BACKEND_URL: http://backend_9914:9085
+      IDLE_TIMEOUT_S: "300"
+      ORPHAN_SWEEP_S: "30"
+      FORWARD_LEGACY: "0"
+    ports:
+      - "9914:9914"
+      - "8085:8085"
+    depends_on: [backend_9914]
+    networks: [interna]
+    restart: unless-stopped
+
+  serial_9914:
+    profiles: ["9914"]
+    build: ./perfiles/starcool/frontend
+    ports:
+      - "8093:8093"
+    depends_on: [backend_9914]
+    networks: [interna]
+    restart: unless-stopped
+
+  ztrack_9914:
+    profiles: ["9914"]
+    build:
+      context: ./perfiles/starcool/ztrack
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ""
+        VITE_SERIAL_URL: http://localhost:8093
+    ports:
+      - "8448:8448"
+    depends_on: [backend_9914]
+    networks: [interna]
+    restart: unless-stopped
+
+  backend_9915:
+    profiles: ["9915"]
+    build: ./perfiles/tk/backend
+    environment:
+      MONGO_URL: mongodb://mongo:27017
+      MONGO_DB: test_4g_9915
+      BRIDGE_URL: http://bridge_9915:8086
+      HOMOLOGATE_URL: http://161.132.53.51:9050/TermoKing/
+    ports:
+      - "9086:9086"
+    depends_on: [mongo]
+    networks: [interna]
+    restart: unless-stopped
+
+  bridge_9915:
+    profiles: ["9915"]
+    build: ./perfiles/tk/tcp_bridge
+    environment:
+      TCP_PORT: "9915"
+      HTTP_PORT: "8086"
+      BACKEND_URL: http://backend_9915:9086
+      IDLE_TIMEOUT_S: "300"
+      ORPHAN_SWEEP_S: "30"
+      FORWARD_LEGACY: "0"
+    ports:
+      - "9915:9915"
+      - "8086:8086"
+    depends_on: [backend_9915]
+    networks: [interna]
+    restart: unless-stopped
+
+  serial_9915:
+    profiles: ["9915"]
+    build: ./perfiles/tk/frontend
+    ports:
+      - "8094:8094"
+    depends_on: [backend_9915]
+    networks: [interna]
+    restart: unless-stopped
+
+  ztrack_9915:
+    profiles: ["9915"]
+    build:
+      context: ./perfiles/tk/ztrack
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ""
+        VITE_SERIAL_URL: http://localhost:8094
+    ports:
+      - "8449:8449"
+    depends_on: [backend_9915]
+    networks: [interna]
+    restart: unless-stopped
+
+  backend_9916:
+    profiles: ["9916"]
+    build: ./perfiles/gasificado/backend
+    environment:
+      MONGO_URL: mongodb://mongo:27017
+      MONGO_DB: test_4g_9916
+      BRIDGE_URL: http://bridge_9916:19800
+    ports:
+      - "19700:19700"
+    depends_on: [mongo]
+    networks: [interna]
+    restart: unless-stopped
+
+  bridge_9916:
+    profiles: ["9916"]
+    build: ./perfiles/gasificado/tcp_bridge
+    environment:
+      TCP_PORT: "9916"
+      HTTP_PORT: "19800"
+      BACKEND_URL: http://backend_9916:19700
+      IDLE_TIMEOUT_S: "300"
+      ORPHAN_SWEEP_S: "30"
+      FORWARD_LEGACY: "0"
+    ports:
+      - "9916:9916"
+      - "19800:19800"
+    depends_on: [backend_9916]
+    networks: [interna]
+    restart: unless-stopped
+
+  serial_9916:
+    profiles: ["9916"]
+    build: ./perfiles/gasificado/frontend
+    ports:
+      - "19600:19600"
+    depends_on: [backend_9916]
+    networks: [interna]
+    restart: unless-stopped
+
+  ztrack_9916:
+    profiles: ["9916"]
+    build:
+      context: ./perfiles/gasificado/ztrack
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ""
+        VITE_SERIAL_URL: http://localhost:19600
+    ports:
+      - "8450:8450"
+    depends_on: [backend_9916]
+    networks: [interna]
+    restart: unless-stopped
+
+  backend_9917:
+    profiles: ["9917"]
+    build: ./perfiles/madurador/backend
+    environment:
+      MONGO_URL: mongodb://mongo:27017
+      MONGO_DB: test_4g_9917
+      BRIDGE_URL: http://bridge_9917:19802
+    ports:
+      - "19702:19702"
+    depends_on: [mongo]
+    networks: [interna]
+    restart: unless-stopped
+
+  bridge_9917:
+    profiles: ["9917"]
+    build: ./perfiles/madurador/tcp_bridge
+    environment:
+      TCP_PORT: "9917"
+      HTTP_PORT: "19802"
+      BACKEND_URL: http://backend_9917:19702
+      IDLE_TIMEOUT_S: "300"
+      ORPHAN_SWEEP_S: "30"
+      FORWARD_LEGACY: "0"
+    ports:
+      - "9917:9917"
+      - "19802:19802"
+    depends_on: [backend_9917]
+    networks: [interna]
+    restart: unless-stopped
+
+  serial_9917:
+    profiles: ["9917"]
+    build: ./perfiles/madurador/frontend
     ports:
       - "19602:19602"
-    depends_on:
-      - backend
+    depends_on: [backend_9917]
+    networks: [interna]
     restart: unless-stopped
 
-  ztrack:
+  ztrack_9917:
+    profiles: ["9917"]
     build:
-      context: ./ztrack
+      context: ./perfiles/madurador/ztrack
       dockerfile: Dockerfile
       args:
         VITE_API_URL: ""
         VITE_SERIAL_URL: http://localhost:19602
     ports:
       - "8451:8451"
-    depends_on:
-      - backend
+    depends_on: [backend_9917]
+    networks: [interna]
     restart: unless-stopped
 
-volumes:
-  mongo_data_9917:
+  backend_9921:
+    profiles: ["9921"]
+    build: ./perfiles/usa_9921/backend
+    environment:
+      MONGO_URL: mongodb://mongo:27017
+      MONGO_DB: test_4g_9921
+      BRIDGE_URL: http://bridge_9921:8092
+    ports:
+      - "9092:9092"
+    depends_on: [mongo]
+    networks: [interna]
+    restart: unless-stopped
 
-# Subred fija: en servidores con muchos stacks el pool default de Docker se agota
-# ("all predefined address pools have been fully subnetted").
+  bridge_9921:
+    profiles: ["9921"]
+    build: ./perfiles/usa_9921/tcp_bridge
+    environment:
+      TCP_PORT: "9921"
+      HTTP_PORT: "8092"
+      BACKEND_URL: http://backend_9921:9092
+      IDLE_TIMEOUT_S: "300"
+      ORPHAN_SWEEP_S: "30"
+      FORWARD_LEGACY: "0"
+    ports:
+      - "9921:9921"
+      - "8092:8092"
+    depends_on: [backend_9921]
+    networks: [interna]
+    restart: unless-stopped
+
+  serial_9921:
+    profiles: ["9921"]
+    build: ./perfiles/usa_9921/frontend
+    ports:
+      - "8100:8100"
+    depends_on: [backend_9921]
+    networks: [interna]
+    restart: unless-stopped
+
+  ztrack_9921:
+    profiles: ["9921"]
+    build:
+      context: ./perfiles/usa_9921/ztrack
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ""
+        VITE_SERIAL_URL: http://localhost:8100
+    ports:
+      - "8455:8455"
+    depends_on: [backend_9921]
+    networks: [interna]
+    restart: unless-stopped
+
+  manejador:
+    build: ./manejador
+    ports:
+      - "127.0.0.1:19690:19690"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - .:/proyecto
+    working_dir: /proyecto
+    environment:
+      PROYECTO: /proyecto
+      MONGO_NUEVO: proyecto_general-mongo-1
+    depends_on: [mongo]
+    networks: [interna]
+    restart: unless-stopped
+
 networks:
-  default:
-    name: test_4g_madurador_miami_default
+  interna:
+    name: proyecto_general_interna
     ipam:
       config:
-        - subnet: 10.102.7.0/24
+        - subnet: 10.103.0.0/24
+
+volumes:
+  mongo_data:

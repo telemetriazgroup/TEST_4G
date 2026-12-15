@@ -1,0 +1,83 @@
+name: test_4g_gasificado
+
+services:
+  port_cleaner:
+    image: docker:27-cli
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./port_cleaner/clean.sh:/clean.sh:ro
+    entrypoint: ["/bin/sh", "/clean.sh"]
+    environment:
+      CLEAN_PORT: "9916"
+    restart: "no"
+
+  mongo:
+    image: mongo:7
+    ports:
+      - "29023:27017"
+    volumes:
+      - mongo_data_9916:/data/db
+    restart: unless-stopped
+
+  backend:
+    build: ./backend
+    ports:
+      - "19700:19700"
+    environment:
+      MONGO_URL: mongodb://mongo:27017
+      MONGO_DB: test_4g_9916
+      BRIDGE_URL: http://tcp_bridge:19800
+      HOMOLOGATE_URL: ${HOMOLOGATE_URL:-}
+      HOMOLOGATE_UNIT: ${HOMOLOGATE_UNIT:-UNIT111}
+      HOMOLOGATE_TIMEOUT_S: ${HOMOLOGATE_TIMEOUT_S:-5}
+      HOMOLOGATE_ENABLED: ${HOMOLOGATE_ENABLED:-1}
+      HOMOLOGATE_RETRIES: ${HOMOLOGATE_RETRIES:-3}
+      HOMOLOGATE_DEDUP_S: ${HOMOLOGATE_DEDUP_S:-30}
+      HOMOLOGATE_QUEUE_INTERVAL_S: ${HOMOLOGATE_QUEUE_INTERVAL_S:-5}
+      HOMOLOGATE_TZ: ${HOMOLOGATE_TZ:-America/Lima}
+    depends_on:
+      - mongo
+    restart: unless-stopped
+
+  tcp_bridge:
+    build: ./tcp_bridge
+    ports:
+      - "9916:9916"
+      - "19800:19800"
+    environment:
+      TCP_PORT: "9916"
+      HTTP_PORT: "19800"
+      BACKEND_URL: http://backend:19700
+      IDLE_TIMEOUT_S: "300"
+      ORPHAN_SWEEP_S: "30"
+      FORWARD_LEGACY: "0"
+    depends_on:
+      port_cleaner:
+        condition: service_completed_successfully
+      backend:
+        condition: service_started
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "19600:19600"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+  ztrack:
+    build:
+      context: ./ztrack
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ""
+        VITE_SERIAL_URL: http://localhost:19600
+    ports:
+      - "8450:8450"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  mongo_data_9916:
