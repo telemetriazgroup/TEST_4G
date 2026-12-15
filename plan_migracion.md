@@ -168,13 +168,13 @@ Hay una sola Mongo y nueve bases, con el mismo nombre que hoy. La RAM baja porqu
 
 ## 6. Asimilar lo que ya está en producción
 
-`docker compose up -d` en esta rama levanta **solo** la Mongo (sin puerto en el host) y el manejador en `127.0.0.1:19690`. Los nueve TCP quedan en un profile de Compose y no arrancan. La pantalla del manejador es el administrador: copiar, comprobar, activar, o crear un TCP genérico nuevo con el código de USA 9921.
+`docker compose up -d` en esta rama levanta **solo** la Mongo (sin puerto en el host) y el manejador en el puerto `19690` de la máquina. Los nueve TCP quedan en un profile de Compose y no arrancan. La pantalla del manejador es el administrador: copiar, comprobar, activar, o crear un TCP genérico nuevo con el código de USA 9921.
 
 No se reenvía el histórico a las API. El stack viejo de ese puerto sigue arriba durante la copia, para que el conteo se pueda comparar. Se apaga recién cuando los números coinciden, y solo ese Compose.
 
 Pasos, por rama:
 
-1. Abrir `http://127.0.0.1:19690` y entrar. La primera cuenta es `superadmin` / `superadmin2026`. El superadmin crea o desactiva otros usuarios desde la misma pantalla. Un admin opera los puertos y no administra cuentas. Las claves quedan hasheadas en `manejador/data/` y no se versionan.
+1. Abrir `http://<ip-del-servidor>:19690` y entrar. La primera cuenta es `superadmin` / `superadmin2026`. El superadmin crea o desactiva otros usuarios desde la misma pantalla. Un admin opera los puertos y no administra cuentas. Las claves quedan hasheadas en `manejador/data/` y no se versionan.
 2. **Copiar.** El manejador hace `mongodump` del contenedor viejo y `mongorestore` en la Mongo nueva, con el mismo nombre de base. Si esa base ya tiene tramas, no la pisa.
 3. **Comprobar.** Muestra las tramas del contenedor viejo y las de la base nueva. Tienen que ser el mismo número. También sessions, y si existen `saasa_envios`, `starcool_envios`, `client_users`, `tk_intervals` o `connect_tx`.
 4. Apagar **solo** el Compose viejo de ese TCP (`docker compose down` en la carpeta vieja). Los otros ocho siguen.

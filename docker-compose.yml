@@ -2,7 +2,7 @@ name: proyecto_general
 
 # Unico despliegue. El codigo de cada rama esta en perfiles/.
 # Mongo no publica 27017 ni ningun puerto al host.
-# docker compose up  levanta solo mongo y el manejador (127.0.0.1:19690).
+# docker compose up  levanta solo mongo y el manejador (0.0.0.0:19690).
 # Cada TCP esta en un profile y se enciende desde el manejador, uno por uno.
 
 services:
@@ -496,7 +496,7 @@ services:
   manejador:
     build: ./manejador
     ports:
-      - "127.0.0.1:19690:19690"
+      - "19690:19690"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - .:/proyecto
