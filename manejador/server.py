@@ -364,6 +364,20 @@ def copiar(tcp: int) -> dict:
     return comparar(tcp)
 
 
+def env_del_contenedor(name: str, clave: str) -> str | None:
+    code, out, _err = run(
+        ["docker", "inspect", "--format", "{{range .Config.Env}}{{println .}}{{end}}", name],
+        timeout=30,
+    )
+    if code != 0:
+        return None
+    prefix = clave + "="
+    for line in out.splitlines():
+        if line.startswith(prefix):
+            return line[len(prefix):]
+    return None
+
+
 def salud_backend(row: dict) -> dict:
     url = f"http://backend_{row['tcp']}:{row['backend']}/api/health"
     try:
@@ -371,7 +385,6 @@ def salud_backend(row: dict) -> dict:
             data = json.loads(resp.read().decode())
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
-    data["es_esta_base"] = data.get("db") == row["db"]
     return data
 
 
@@ -402,6 +415,15 @@ def comparar(tcp: int) -> dict:
         for kind in ("backend", "bridge", "serial", "ztrack")
     }
     salud = salud_backend(row) if servicios.get("backend") else {"ok": False, "error": "backend apagado"}
+    db_env = env_del_contenedor(servicios["backend"], "MONGO_DB") if servicios.get("backend") else None
+    db_health = salud.get("db")
+    # Pollo responde /api/health sin el campo db. La base se confirma por MONGO_DB del contenedor.
+    if salud.get("ok") and db_health == row["db"]:
+        base_ok = True
+    elif salud.get("ok") and not db_health and db_env in (None, row["db"]):
+        base_ok = db_env == row["db"]
+    else:
+        base_ok = False
     ajenos = [
         f"{clave} lo publica {nombre}"
         for clave, nombre in puertos.items()
@@ -411,13 +433,21 @@ def comparar(tcp: int) -> dict:
         veredicto = "apagado: nadie publica este TCP"
     elif ajenos:
         veredicto = "sigue el stack viejo: " + "; ".join(ajenos)
-    elif salud.get("ok") and salud.get("es_esta_base"):
+    elif base_ok:
         veredicto = (
-            f"funcionando en este proyecto, base {salud.get('db')}, "
+            f"funcionando en este proyecto, base {db_health or db_env or row['db']}, "
             f"{salud.get('messages')} tramas, {salud.get('active_sessions')} sesiones"
         )
     elif servicios.get("bridge"):
-        veredicto = f"el TCP lo tiene {servicios['bridge']}, pero el backend no confirmó la base"
+        if salud.get("error"):
+            motivo = salud["error"]
+        elif db_health and db_health != row["db"]:
+            motivo = f"el health dice {db_health}"
+        elif db_env and db_env != row["db"]:
+            motivo = f"el contenedor usa {db_env}"
+        else:
+            motivo = "sin el nombre de la base"
+        veredicto = f"el TCP lo tiene {servicios['bridge']}, pero el backend no confirmó la base ({motivo})"
     else:
         veredicto = f"el TCP lo publica {puertos['tcp']}"
     return {
@@ -430,6 +460,7 @@ def comparar(tcp: int) -> dict:
         "puertos": puertos,
         "servicios": servicios,
         "salud": salud,
+        "db_env": db_env,
         "veredicto": veredicto,
     }
 
