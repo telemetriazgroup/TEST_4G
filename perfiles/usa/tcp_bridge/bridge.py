@@ -786,7 +786,7 @@ def tcp_server_loop() -> None:
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind((HOST, TCP_PORT))
-    srv.listen(10)
+    srv.listen(128)
     log.info("TCP escuchando en %s:%s", HOST, TCP_PORT)
 
     while True:
