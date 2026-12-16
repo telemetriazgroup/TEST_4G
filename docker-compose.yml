@@ -450,6 +450,9 @@ services:
       MONGO_URL: mongodb://mongo:27017
       MONGO_DB: test_4g_9921
       BRIDGE_URL: http://bridge_9921:8092
+      HOMOLOGATE_URL: http://161.132.53.51:9050/TermoKing/
+      HOMOLOGATE_URL2: http://161.132.206.104:9050/Datos/
+      USA_POLL_S: "30"
     ports:
       - "9092:9092"
     depends_on: [mongo]

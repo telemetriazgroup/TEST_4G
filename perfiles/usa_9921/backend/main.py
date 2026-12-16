@@ -30,6 +30,7 @@ import comandos as cmdb
 import decode_rs
 import decode_tk
 import homologate as homo
+import usa_units
 import reglas as regl
 
 MONGO_URL = os.getenv("MONGO_URL", "mongodb://mongo:27017")
@@ -101,6 +102,13 @@ class ConnectBody(BaseModel):
 class RelayLabelsBody(BaseModel):
     ident: str
     names: dict[str, str] = Field(default_factory=dict)
+
+
+class HomologateSettingsBody(BaseModel):
+    url: str = ""
+    url2: str = ""
+    enabled: bool | None = None
+    interval_s: float | None = None
 
 
 class ComandoBody(BaseModel):
@@ -290,6 +298,176 @@ async def close_session_by_addr(addr: str) -> None:
 # Lifecycle
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# Consulta NATIONAL_USA cada 30 s y envío a la API
+# ---------------------------------------------------------------------------
+
+_usa_bound: dict[str, int] = {}
+_usa_prefer: dict[str, int] = {}
+_usa_buf: dict[str, dict[str, Any]] = {}
+_usa_expect: dict[str, str] = {}
+_usa_quiet: dict[str, asyncio.Event] = {}
+_usa_lock = asyncio.Lock()
+
+
+async def _load_usa_settings() -> None:
+    doc = await db.settings.find_one({"_id": "homologate"})
+    if not doc:
+        homo.set_runtime(url=homo.DEFAULT_URL, url2=homo.DEFAULT_URL2, enabled=True, interval_s=30)
+        return
+    homo.set_runtime(
+        url=str(doc.get("url") if doc.get("url") is not None else homo.DEFAULT_URL),
+        url2=str(doc.get("url2") if doc.get("url2") is not None else homo.DEFAULT_URL2),
+        enabled=bool(doc.get("enabled", True)),
+        interval_s=doc.get("interval_s", 30),
+    )
+
+
+def _usa_settings_view() -> dict[str, Any]:
+    url = homo.env_url()
+    url2 = homo.env_url2()
+    return {
+        "url": url,
+        "url2": url2,
+        "enabled": homo.env_enabled(),
+        "configured": bool(url or url2) and homo.env_enabled(),
+        "host": homo.destination_host(url),
+        "interval_s": homo.env_interval_s(),
+        "groups": [list(group) for group in usa_units.GROUPS],
+    }
+
+
+async def _usa_live_addrs() -> list[str]:
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as http:
+            r = await http.get(f"{BRIDGE_URL}/devices")
+        if r.status_code != 200:
+            return []
+        return [item.get("addr") for item in r.json().get("devices", []) if item.get("addr")]
+    except Exception:
+        log.exception("usa devices")
+        return []
+
+
+async def _usa_send(addr: str, unit: str) -> None:
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as http:
+            await http.post(
+                f"{BRIDGE_URL}/send",
+                json={"addr": addr, "message": usa_units.command_for(unit), "encoding": "string"},
+            )
+    except Exception:
+        log.exception("usa send %s %s", addr, unit)
+
+
+async def _usa_publish(unit: str) -> None:
+    async with _usa_lock:
+        buf = _usa_buf.get(unit) or {}
+        frames = dict(buf.get("frames") or {})
+        addr = buf.get("addr")
+        session_id = buf.get("session_id")
+        ip = buf.get("ip")
+        if unit in _usa_buf:
+            _usa_buf[unit]["frames"] = {}
+    payload = usa_units.build_payload(unit, frames)
+    if not payload or not homo.env_enabled() or not (homo.env_url() or homo.env_url2()):
+        return
+    http_status, err, used = await _post_standard(payload)
+    now = _now()
+    await db.homologate_log.insert_one({
+        "ts": now,
+        "i": payload.get("i"),
+        "host": homo.destination_host(used),
+        "http_status": http_status,
+        "error": err,
+        "status": "ok" if http_status else "error",
+        "payload_hash": homo.payload_hash(payload),
+        "payload": payload,
+        "hour": homo.hour_key(now),
+        "session_id": session_id,
+        "addr": addr,
+        "ip": ip,
+        "message_ts": now,
+        "source": "poll",
+    })
+    log.info("usa %s %s http=%s err=%s", unit, homo.destination_host(used), http_status, err)
+
+
+def _usa_ping(addr: str | None) -> None:
+    if not addr:
+        return
+    event = _usa_quiet.get(addr)
+    if event:
+        event.set()
+
+
+async def _usa_note(doc: dict[str, Any]) -> None:
+    direction = (doc.get("direction") or "rx").lower()
+    addr = doc.get("addr")
+    named, frames = usa_units.extract_frames(doc.get("text"), doc.get("hex"))
+    if direction != "rx":
+        if named and addr:
+            async with _usa_lock:
+                _usa_expect[addr] = named
+        return
+    if (doc.get("value_type") or "").lower() == "tcp_header" or not frames:
+        return
+    async with _usa_lock:
+        unit = named or _usa_expect.get(addr or "")
+        if not unit:
+            return
+        group = usa_units.unit_group(unit)
+        if group is not None and addr:
+            for other, owned in list(_usa_bound.items()):
+                if owned == group and other != addr:
+                    _usa_bound.pop(other, None)
+            _usa_bound[addr] = group
+        buf = _usa_buf.setdefault(unit, {})
+        buf.setdefault("frames", {}).update(frames)
+        buf["addr"] = addr
+        buf["session_id"] = doc.get("session_id")
+        buf["ip"] = doc.get("ip")
+    _usa_ping(addr)
+
+
+async def _usa_collect(addr: str, unit: str) -> None:
+    async with _usa_lock:
+        _usa_expect[addr] = unit
+        event = asyncio.Event()
+        _usa_quiet[addr] = event
+    await _usa_send(addr, unit)
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        event.clear()
+        try:
+            await asyncio.wait_for(event.wait(), timeout=1.2)
+        except asyncio.TimeoutError:
+            break
+    await _usa_publish(unit)
+
+
+async def _usa_poll_loop() -> None:
+    global _usa_bound
+    while True:
+        started = time.monotonic()
+        try:
+            live = await _usa_live_addrs()
+            async with _usa_lock:
+                _usa_bound = usa_units.assign_groups(live, _usa_bound)
+                sends = usa_units.plan_commands(live, _usa_bound, _usa_prefer)
+            probed = [addr for addr, _unit, probe in sends if probe]
+            for addr, unit, _probe in sends:
+                await _usa_collect(addr, unit)
+            async with _usa_lock:
+                for addr in probed:
+                    if addr not in _usa_bound:
+                        _usa_prefer[addr] = 1 - int(_usa_prefer.get(addr, 0))
+        except Exception:
+            log.exception("consulta usa")
+        elapsed = time.monotonic() - started
+        await asyncio.sleep(max(1.0, homo.env_interval_s() - elapsed))
+
+
 @app.on_event("startup")
 async def startup() -> None:
     global client, db
@@ -325,8 +503,10 @@ async def startup() -> None:
     await db.comandos.create_index([("addr", 1), ("status", 1)])
     await db.comandos.create_index([("ip", 1), ("enqueued_at", -1)])
     await db.comandos.create_index([("enqueued_at", -1)])
+    await _load_usa_settings()
     await _restore_homologate_queue()
     asyncio.create_task(_homologate_queue_worker())
+    asyncio.create_task(_usa_poll_loop())
     asyncio.create_task(_seguimiento_worker())
     asyncio.create_task(_backfill_seguimiento())
     asyncio.create_task(_comandos_janitor())
@@ -464,6 +644,7 @@ async def internal_telemetry(body: TelemetryBody):
     await db.sessions.update_one({"session_id": session_id}, update_session, upsert=False)
 
     asyncio.create_task(_homologate_after_persist(doc))
+    asyncio.create_task(_usa_note(doc))
     _enqueue_seguimiento(doc)
     asyncio.create_task(_comandos_on_rx(doc))
 
@@ -519,23 +700,40 @@ async def _recent_duplicate(payload_hash: str, session_id: str | None) -> bool:
     return found is not None
 
 
-async def _post_standard(payload: dict[str, Any]) -> tuple[int | None, str | None]:
-    url = homo.env_url()
+async def _post_one(url: str, payload: dict[str, Any]) -> tuple[int | None, str | None, bool]:
     last_err = None
+    responded = False
     retries = homo.env_retries()
     timeout = homo.env_timeout()
     for attempt in range(1, retries + 1):
         try:
             async with httpx.AsyncClient(timeout=timeout) as http:
                 r = await http.post(url, json=payload)
+            responded = True
             if 200 <= r.status_code < 300:
-                return r.status_code, None
+                return r.status_code, None, True
             last_err = f"http_{r.status_code}"
         except Exception as e:
             last_err = str(e)
         if attempt < retries:
             await asyncio.sleep(0.5 * attempt)
-    return None, last_err
+    return None, last_err, responded
+
+
+async def _post_standard(payload: dict[str, Any]) -> tuple[int | None, str | None, str]:
+    primary = homo.env_url()
+    backup = homo.env_url2()
+    if not primary:
+        primary, backup = backup, ""
+    if not primary:
+        return None, "no_url", ""
+    status, err, responded = await _post_one(primary, payload)
+    if status or responded or not backup or backup == primary:
+        return status, err, primary
+    status2, err2, _answered = await _post_one(backup, payload)
+    if status2:
+        return status2, None, backup
+    return None, f"{err}; respaldo {err2}", backup
 
 
 async def _homologate_after_persist(doc: dict[str, Any]) -> None:
@@ -596,13 +794,13 @@ async def _homologate_after_persist(doc: dict[str, Any]) -> None:
             return
 
         await _mark_message(doc, {"homologate_status": "pending", "homologate_hash": payload_hash})
-        http_status, err = await _post_standard(payload)
+        http_status, err, used = await _post_standard(payload)
         now = _now()
         log_doc = {
             "ts": now,
             "i": payload.get("i"),
             "opcodes": classified.get("opcodes") or [],
-            "host": homo.destination_host(url),
+            "host": homo.destination_host(used),
             "http_status": http_status,
             "error": err,
             "status": "ok" if http_status else "error",
@@ -1228,17 +1426,17 @@ async def _homologate_queue_worker() -> None:
                 wait = gap - (time.monotonic() - last)
                 if wait > 0:
                     await asyncio.sleep(wait)
-            if not homo.env_enabled() or not homo.env_url():
-                http_status, err = None, "no_url"
+            if not homo.env_enabled() or not (homo.env_url() or homo.env_url2()):
+                http_status, err, used = None, "no_url", ""
             else:
-                http_status, err = await _post_standard(job["payload"])
+                http_status, err, used = await _post_standard(job["payload"])
             now = _now()
             ok = bool(http_status)
             log_doc = {
                 "ts": now,
                 "i": job.get("i"),
                 "opcodes": list((job.get("payload") or {}).keys()),
-                "host": homo.destination_host(),
+                "host": homo.destination_host(used),
                 "http_status": http_status,
                 "error": err,
                 "status": "ok" if ok else "error",
@@ -1313,11 +1511,41 @@ async def health():
         "db": MONGO_DB,
         "messages": msgs,
         "active_sessions": sessions,
-        "homologate": {
-            "enabled": homo.env_enabled() and bool(homo.env_url()),
-            "host": homo.destination_host(),
-        },
+        "homologate": _usa_settings_view(),
     }
+
+
+def _check_link(url: str) -> None:
+    if url and not (url.startswith("http://") or url.startswith("https://")):
+        raise HTTPException(400, "el enlace debe empezar por http:// o https://")
+
+
+@app.get("/api/homologate/settings")
+async def get_homologate_settings():
+    return _usa_settings_view()
+
+
+@app.put("/api/homologate/settings")
+async def put_homologate_settings(body: HomologateSettingsBody):
+    url = body.url.strip()
+    url2 = body.url2.strip()
+    _check_link(url)
+    _check_link(url2)
+    enabled = True if body.enabled is None else bool(body.enabled)
+    interval_s = homo.env_interval_s() if body.interval_s is None else body.interval_s
+    homo.set_runtime(url=url, url2=url2, enabled=enabled, interval_s=interval_s)
+    await db.settings.update_one(
+        {"_id": "homologate"},
+        {"$set": {
+            "url": url,
+            "url2": url2,
+            "enabled": enabled,
+            "interval_s": homo.env_interval_s(),
+            "updated_at": _now(),
+        }},
+        upsert=True,
+    )
+    return _usa_settings_view()
 
 
 @app.get("/api/homologate/status")
@@ -1329,8 +1557,11 @@ async def homologate_status(limit: int = 20):
     errors = await db.messages.count_documents({"homologate_status": "error"})
     return {
         "enabled": homo.env_enabled(),
-        "configured": bool(homo.env_url()),
+        "configured": bool(homo.env_url() or homo.env_url2()) and homo.env_enabled(),
+        "url": homo.env_url(),
+        "url2": homo.env_url2(),
         "host": homo.destination_host(),
+        "interval_s": homo.env_interval_s(),
         "unit": homo.env_unit(),
         "pending": pending,
         "errors": errors,

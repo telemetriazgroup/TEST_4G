@@ -1,0 +1,1 @@
+docker compose --profile 9910 up -d --build backend_9910 serial_9910
