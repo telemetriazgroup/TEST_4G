@@ -1,7 +1,7 @@
 """
 Homologación POLLO → JSON estándar (datos_homologar.md).
 
-Parseo puro, sin I/O. El envío HTTP vive en main.py para no bloquear el socket 9917.
+Parseo puro, sin I/O. El envío HTTP vive en main.py para no bloquear el socket TCP.
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ import hashlib
 import json
 import os
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
@@ -22,18 +22,64 @@ OP_CAPTION = "82A703"
 OP_ALARM = "82A706"
 OPS_STANDARD = (OP_SENSOR, OP_CONTROL, OP_ALARM)
 D0X_RE = re.compile(r"^d\d{2}$", re.IGNORECASE)
+PGET_RE = re.compile(r"PGet:([0-9eE.+\-,]+)")
+# Campo 12 de PGet (índice 11). Es el número que entra en d3.
+LEVEL_INDEX = 11
+# Por encima de esto la muestra es basura. Los picos de ~900 caen aquí.
+LEVEL_MAX = 350.0
+# Una muestra buena se mueve menos de 8 en ~35 s. 15 deja pasar la dosis y corta el pico.
+LEVEL_BAND = 15.0
+LEVEL_SAMPLE_S = 35.0
+GROUP_WINDOW_S = 20.0
+D3_PREFIX = "1 32516 1051 0 0 0"
+# El prefijo se llama imei, pero es el código del equipo: no se valida como IMEI.
+_CODE_RE = re.compile(
+    r"^([A-Za-z0-9][A-Za-z0-9_-]{2,63}?)(?=\{|Server_Get|PGet|PPM:|SET_RELE\b)"
+)
+
+
+def identification_code(text: str | None) -> str:
+    """Código que viene pegado al inicio de la trama. No exige formato IMEI."""
+    match = _CODE_RE.match(str(text or "").lstrip())
+    return match.group(1) if match else ""
 
 
 def env_enabled() -> bool:
+    if "enabled" in _runtime:
+        return bool(_runtime["enabled"])
     raw = (os.getenv("HOMOLOGATE_ENABLED", "1") or "1").strip().lower()
     return raw not in {"0", "false", "no", "off"}
 
 
+DEFAULT_URL = "http://161.132.53.51:9051/TermoKing/"
+_runtime: dict[str, Any] = {}
+
+
+def set_runtime(
+    *,
+    url: str | None = None,
+    enabled: bool | None = None,
+    unit: str | None = None,
+) -> None:
+    """Valores guardados desde la interfaz. Pisan el entorno."""
+    if url is not None:
+        _runtime["url"] = url.strip()
+    if enabled is not None:
+        _runtime["enabled"] = bool(enabled)
+    if unit is not None:
+        _runtime["unit"] = unit.strip()
+
+
 def env_url() -> str:
-    return (os.getenv("HOMOLOGATE_URL", "") or "").strip()
+    if "url" in _runtime:
+        return str(_runtime["url"] or "").strip()
+    raw = (os.getenv("HOMOLOGATE_URL", "") or "").strip()
+    return raw or DEFAULT_URL
 
 
 def env_unit() -> str:
+    if _runtime.get("unit"):
+        return str(_runtime["unit"]).strip()
     return (os.getenv("HOMOLOGATE_UNIT", "UNIT111") or "UNIT111").strip() or "UNIT111"
 
 
@@ -71,6 +117,22 @@ def env_tz() -> ZoneInfo:
         return ZoneInfo(name)
     except Exception:
         return ZoneInfo("America/Lima")
+
+
+def history_window(hour: str) -> tuple[str, str]:
+    """Inicio y fin UTC de una hora local (YYYY-MM-DD HH:00, zona de operación)."""
+    text = (hour or "").strip()
+    if len(text) < 16 or text[4] != "-" or text[7] != "-" or text[10] != " " or text[13] != ":":
+        raise ValueError("hour debe ser YYYY-MM-DD HH:00")
+    try:
+        start = datetime.fromisoformat(f"{text[:10]}T{text[11:16]}:00").replace(tzinfo=env_tz())
+    except ValueError as exc:
+        raise ValueError("hour debe ser YYYY-MM-DD HH:00") from exc
+    end = start + timedelta(hours=1)
+    return (
+        start.astimezone(timezone.utc).isoformat(),
+        end.astimezone(timezone.utc).isoformat(),
+    )
 
 
 def hour_key(ts: str | None) -> str:
@@ -172,6 +234,166 @@ def index_opcodes(obj: dict[str, Any]) -> dict[str, str]:
 def payload_hash(payload: dict[str, Any]) -> str:
     canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def pget_level(text: str | None) -> float | None:
+    """Número de control dentro de PGet, o None si la trama no lo trae."""
+    match = PGET_RE.search(str(text or ""))
+    if not match:
+        return None
+    parts = match.group(1).split(",")
+    if len(parts) <= LEVEL_INDEX:
+        return None
+    try:
+        return float(parts[LEVEL_INDEX])
+    except ValueError:
+        return None
+
+
+def _epoch(ts: Any) -> float:
+    if isinstance(ts, (int, float)):
+        return float(ts)
+    if isinstance(ts, datetime):
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=timezone.utc)
+        return ts.timestamp()
+    raw = str(ts).replace("Z", "+00:00")
+    dt = datetime.fromisoformat(raw)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.timestamp()
+
+
+class LevelGuard:
+    """Sigue la pendiente del nivel y reemplaza la muestra que no encaja.
+
+    Un valor mayor de 350 (los picos de ~900) no entra en la pendiente.
+    Si aún no hay dos muestras buenas, ese pico se ignora. Si ya hay pendiente,
+    la muestra se sustituye por lo que la pendiente anticipaba.
+    """
+
+    def __init__(self) -> None:
+        self.points: list[tuple[float, float]] = []
+
+    def _predict(self, t: float) -> float | None:
+        if not self.points:
+            return None
+        if len(self.points) == 1:
+            return self.points[-1][1]
+        t0, v0 = self.points[-2]
+        t1, v1 = self.points[-1]
+        dt = t1 - t0
+        slope = 0.0 if dt <= 0 else (v1 - v0) / dt
+        if len(self.points) >= 3:
+            ta, va = self.points[-3]
+            dt2 = t0 - ta
+            if dt2 > 0:
+                slope = 0.5 * slope + 0.5 * ((v0 - va) / dt2)
+        return v1 + slope * (t - t1)
+
+    def _band(self, t: float) -> float:
+        if not self.points:
+            return LEVEL_BAND
+        dt = max(1.0, t - self.points[-1][0])
+        return LEVEL_BAND * max(1.0, dt / LEVEL_SAMPLE_S)
+
+    def feed(self, ts: Any, raw: float) -> dict[str, Any]:
+        t = _epoch(ts)
+        reason = ""
+        if raw > LEVEL_MAX:
+            reason = "above_max"
+        else:
+            pred = self._predict(t)
+            if pred is not None and len(self.points) >= 2 and abs(raw - pred) > self._band(t):
+                reason = "off_slope"
+        if not reason:
+            self.points.append((t, raw))
+            self.points = self.points[-6:]
+            return {"raw": raw, "value": raw, "corrected": False, "reason": "ok"}
+        pred = self._predict(t)
+        if pred is None:
+            return {"raw": raw, "value": None, "corrected": True, "reason": reason}
+        value = round(pred, 1)
+        self.points.append((t, value))
+        self.points = self.points[-6:]
+        return {"raw": raw, "value": value, "corrected": True, "reason": reason}
+
+
+def loose_object(text: str | None) -> dict[str, Any] | None:
+    """JSON de la trama aunque el equipo mande punto y coma en vez de dos puntos."""
+    raw = str(text or "")
+    start = raw.find("{")
+    if start < 0:
+        return None
+    objs = split_json_objects(raw[start:].replace('";', '":'))
+    return objs[0] if objs else None
+
+
+def parse_piece(text: str | None) -> dict[str, Any]:
+    raw = str(text or "").lstrip()
+    obj = loose_object(raw) or {}
+
+    def field_hex(name: str) -> str:
+        for key, value in obj.items():
+            if isinstance(key, str) and key.lower() == name and isinstance(value, str):
+                return normalize_hex(value)
+        return ""
+
+    d1 = field_hex("d01")
+    d2 = field_hex("d02")
+    if OP_SENSOR not in d1:
+        d1 = ""
+    if OP_CONTROL not in d2:
+        d2 = ""
+    return {"imei": identification_code(raw), "d1": d1, "d2": d2}
+
+
+class FrameAssembler:
+    """Junta d01, d02 y el nivel de PGet si caen en la misma ventana de 20 s."""
+
+    def __init__(self) -> None:
+        self.t0: float | None = None
+        self.imei = ""
+        self.d1 = ""
+        self.d2 = ""
+        self.level: float | None = None
+
+    def reset(self) -> None:
+        self.t0 = None
+        self.imei = ""
+        self.d1 = ""
+        self.d2 = ""
+        self.level = None
+
+    def push(self, ts: Any, text: str | None, level: float | None) -> dict[str, Any] | None:
+        piece = parse_piece(text)
+        useful = bool(piece["d1"] or piece["d2"] or level is not None)
+        if not useful:
+            return None
+        t = _epoch(ts)
+        if self.t0 is not None and t - self.t0 > GROUP_WINDOW_S:
+            self.reset()
+        if self.t0 is None:
+            self.t0 = t
+        if piece["imei"]:
+            self.imei = piece["imei"]
+        if piece["d1"]:
+            self.d1 = piece["d1"]
+        if piece["d2"]:
+            self.d2 = piece["d2"]
+        if level is not None:
+            self.level = float(level)
+        if not (self.imei and self.d1 and self.d2 and self.level is not None):
+            return None
+        payload = {
+            "i": self.imei,
+            "d1": self.d1,
+            "d2": self.d2,
+            "d3": f"{D3_PREFIX} {self.level:.1f}",
+            "d4": env_unit(),
+        }
+        self.reset()
+        return payload
 
 
 def build_standard(obj: dict[str, Any], unit: str | None = None) -> dict[str, Any] | None:

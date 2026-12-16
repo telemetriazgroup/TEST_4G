@@ -44,7 +44,7 @@ Después de `fa1fe55` el trabajo nuevo es poco y está localizado:
 | `test-tk` | 5 encima de thermoking | Ciclo sensores + control, intervalo por IMEI (`tk_intervals`), POST `:9050/TermoKing/`. `decode_tk.py` es el único decodificador distinto. |
 | `test_usa_9921` | 0 propios: es la punta `9d673ab` | Shell. TCP 9921. |
 | `test-gasificado` | 3 encima de 9921 | Comando dejado listo para cuando la IP conecta (`connect_tx`). |
-| `madurador_miami_30_10_2026` | 2 encima de gasificado | Los mismos tres cambios de `main.py` son los puertos 9917 / 19702 / 19802. |
+| `madurador_miami_30_10_2026` | 6 encima de gasificado | TCP de campo **9918**. Control de nivel por `RELE(1,N)_` y homologación agrupada hacia `:9051/TermoKing/`. La base sigue siendo `test_4g_9917`. |
 | `test-usa` | 1 encima de gasificado | Puertos K=1 (19601 / 19701 / 19801) y base `test_4g_9913`. |
 
 `reglas.py` es el mismo blob en las nueve. `decode_tk.py` es el mismo en ocho; solo TK lo depuró. `ztrack/src/screens/Principal.tsx` es el mismo en ocho; solo pollo lo cambió. El `bridge.py` difiere casi solo en el puerto por defecto: la secuencia de accept, trama y POST al backend es la misma.
@@ -104,7 +104,7 @@ El código de las nueve ramas ya está en esta rama. Cada carpeta guarda el árb
 | `perfiles/starcool` | `test-starcool` | `5a899dc` |
 | `perfiles/tk` | `test-tk` | `7e41010` |
 | `perfiles/gasificado` | `test-gasificado` | `8f5dc9a` |
-| `perfiles/madurador` | `madurador_miami_30_10_2026` | `4ae70e4` |
+| `perfiles/madurador` | `madurador_miami_30_10_2026` | `1b2fe0e` |
 | `perfiles/usa_9921` | `test_usa_9921` | `9d673ab` |
 
 El serial de cada perfil apunta a `backend_<tcp>` para poder compartir una sola red. El puerto de escucha no cambió.
@@ -140,7 +140,7 @@ Servicios del Compose, con los puertos de hoy:
 | starcool | 9914 | 8093 | 9085 | 8085 | 8448 | `test_4g_9914` |
 | tk | 9915 | 8094 | 9086 | 8086 | 8449 | `test_4g_9915` |
 | gasificado | 9916 | 19600 | 19700 | 19800 | 8450 | `test_4g_9916` |
-| madurador | 9917 | 19602 | 19702 | 19802 | 8451 | `test_4g_9917` |
+| madurador | 9918 | 19602 | 19702 | 19802 | 8451 | `test_4g_9917` |
 | usa 9921 | 9921 | 8100 | 9092 | 8092 | 8455 | `test_4g_9921` |
 
 Cada backend sigue con su `MONGO_DB` y su `BRIDGE_URL`. Cada bridge sigue con su `BACKEND_URL`. El comportamiento programado no se reescribe para entrar al Compose.
@@ -181,7 +181,7 @@ Pasos, por rama:
 5. **Activar.** El manejador no enciende el profile si el TCP, el serial, el backend o el bridge los publica un contenedor que no es `proyecto_general-<servicio>_<tcp>-1`. Si están libres, o si ya son de este proyecto, hace `docker compose --profile <tcp> up -d` de ese backend, puente, serial y Ztrack.
 6. Entrar al serial de ese puerto y ver una trama conocida. `curl` a su backend tiene que decir la base de esa rama.
 
-Orden: USA 9913, gasificado 9916, madurador 9917, USA 9921, TK 9915, Starcool 9914, carne 9912, SAASA 9911, pollo 9910.
+Orden: USA 9913, gasificado 9916, madurador 9918, USA 9921, TK 9915, Starcool 9914, carne 9912, SAASA 9911, pollo 9910.
 
 Un TCP nuevo, del mismo tipo que 9921, se crea con **Crear TCP genérico**. Toma el código de `perfiles/usa_9921`, le asigna el siguiente TCP libre (desde 9922), serial/backend/bridge desde K=3 (19603 / 19703 / 19803) y un Ztrack libre. Queda apagado hasta **Activar**. Su base `test_4g_<tcp>` nace vacía: no hay Mongo vieja que copiar.
 
@@ -209,7 +209,7 @@ Restaurar en la Mongo nueva, mismo nombre, por `docker cp` y `docker exec … mo
 
 Corte de un TCP cada vez. `docker compose down` en la carpeta vieja de ese puerto, nunca un down de todos.
 
-1. USA 9913, gasificado 9916, madurador 9917.
+1. USA 9913, gasificado 9916, madurador 9918.
 2. USA 9921.
 3. TK 9915, para no perder los intervalos por IMEI.
 4. Starcool 9914 y carne 9912.

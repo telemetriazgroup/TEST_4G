@@ -387,47 +387,48 @@ services:
     networks: [interna]
     restart: unless-stopped
 
-  backend_9917:
-    profiles: ["9917"]
+  backend_9918:
+    profiles: ["9918"]
     build: ./perfiles/madurador/backend
     environment:
       MONGO_URL: mongodb://mongo:27017
       MONGO_DB: test_4g_9917
-      BRIDGE_URL: http://bridge_9917:19802
+      BRIDGE_URL: http://bridge_9918:19802
+      HOMOLOGATE_URL: http://161.132.53.51:9051/TermoKing/
     ports:
       - "19702:19702"
     depends_on: [mongo]
     networks: [interna]
     restart: unless-stopped
 
-  bridge_9917:
-    profiles: ["9917"]
+  bridge_9918:
+    profiles: ["9918"]
     build: ./perfiles/madurador/tcp_bridge
     environment:
-      TCP_PORT: "9917"
+      TCP_PORT: "9918"
       HTTP_PORT: "19802"
-      BACKEND_URL: http://backend_9917:19702
+      BACKEND_URL: http://backend_9918:19702
       IDLE_TIMEOUT_S: "300"
       ORPHAN_SWEEP_S: "30"
       FORWARD_LEGACY: "0"
     ports:
-      - "9917:9917"
+      - "9918:9918"
       - "19802:19802"
-    depends_on: [backend_9917]
+    depends_on: [backend_9918]
     networks: [interna]
     restart: unless-stopped
 
-  serial_9917:
-    profiles: ["9917"]
+  serial_9918:
+    profiles: ["9918"]
     build: ./perfiles/madurador/frontend
     ports:
       - "19602:19602"
-    depends_on: [backend_9917]
+    depends_on: [backend_9918]
     networks: [interna]
     restart: unless-stopped
 
-  ztrack_9917:
-    profiles: ["9917"]
+  ztrack_9918:
+    profiles: ["9918"]
     build:
       context: ./perfiles/madurador/ztrack
       dockerfile: Dockerfile
@@ -436,7 +437,7 @@ services:
         VITE_SERIAL_URL: http://localhost:19602
     ports:
       - "8451:8451"
-    depends_on: [backend_9917]
+    depends_on: [backend_9918]
     networks: [interna]
     restart: unless-stopped
 

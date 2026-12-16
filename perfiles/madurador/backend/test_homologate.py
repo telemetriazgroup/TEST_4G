@@ -1,6 +1,20 @@
 """Criterios de aceptación de datos_homologar.md (sin Mongo / HTTP)."""
 
-from homologate import build_standard, classify_frame, date_key, hour_key, split_json_objects
+from datetime import datetime, timedelta, timezone
+
+import control as ctrl
+from homologate import (
+    FrameAssembler,
+    LevelGuard,
+    build_standard,
+    classify_frame,
+    date_key,
+    history_window,
+    hour_key,
+    identification_code,
+    pget_level,
+    split_json_objects,
+)
 
 SAMPLE_CONCAT = (
     '{"i":"POLLO_BEBE","d01":"1B0204000082A700F600FE7FEB00FB00F200EA00FF7FEF00EF00F000F000F0004300'
@@ -80,10 +94,217 @@ def test_hour_key_lima():
     assert date_key("2026-09-09T15:26:41.752381Z") == "2026-09-09"
 
 
+def test_pget_level_is_field_12():
+    text = (
+        '869387065279607{"i":"MAD000","rs":"PGet:21.5,21.6,18.7,0.0,0.0,22.0,22.7,'
+        '92.0,70.0,2.6,0.3,119.5,150,40,2"}'
+    )
+    assert pget_level(text) == 119.5
+    assert pget_level("869387065279607PGet") is None
+
+
+def test_level_guard_replaces_spike_with_slope():
+    guard = LevelGuard()
+    base = datetime(2026, 11, 12, 0, 32, tzinfo=timezone.utc)
+    seen = []
+    for i, raw in enumerate((118.2, 118.1, 117.5, 915.8, 118.2)):
+        ts = base + timedelta(seconds=35 * i)
+        seen.append(guard.feed(ts, raw))
+    assert seen[0]["reason"] == "ok" and seen[0]["value"] == 118.2
+    assert seen[2]["corrected"] is False
+    assert seen[3]["corrected"] is True
+    assert seen[3]["reason"] == "above_max"
+    assert seen[3]["value"] is not None and seen[3]["value"] < 350
+    assert abs(seen[3]["value"] - 117.0) < 2
+    assert seen[4]["corrected"] is False
+    assert seen[4]["value"] == 118.2
+
+
+def test_level_guard_keeps_a_real_dose_step():
+    guard = LevelGuard()
+    base = datetime(2026, 11, 12, 3, 38, tzinfo=timezone.utc)
+    values = (115.1, 115.1, 115.7, 122.9)
+    out = [guard.feed(base + timedelta(seconds=35 * i), v) for i, v in enumerate(values)]
+    assert all(not row["corrected"] for row in out)
+    assert out[-1]["value"] == 122.9
+
+
+def test_level_guard_ignores_spike_before_slope():
+    guard = LevelGuard()
+    ts = datetime(2026, 11, 12, 0, 0, tzinfo=timezone.utc)
+    first = guard.feed(ts, 915.8)
+    assert first["corrected"] is True
+    assert first["value"] is None
+    second = guard.feed(ts + timedelta(seconds=35), 114.9)
+    assert second["value"] == 114.9
+    assert second["corrected"] is False
+
+
+D1 = "1B0204000082A700AA"
+D2 = "1B0204000082A701BB"
+IMEI = "869387065279607"
+
+
+def _semi(field: str, value: str) -> str:
+    return f'{IMEI}{{"i":"MAD000","{field}";"{value}"}}'
+
+
+def test_identification_code_is_not_an_imei_rule():
+    assert identification_code("869387065279607Server_Get") == "869387065279607"
+    assert identification_code("EQ-01Server_Get") == "EQ-01"
+    assert identification_code('ABC12{"i":"MAD000","d01";"AA"}') == "ABC12"
+    assert identification_code('{"i":"MAD000"}') == ""
+
+
+def test_group_posts_termoking_shape():
+    asm = FrameAssembler()
+    t0 = datetime(2026, 11, 12, 0, 0, 28, tzinfo=timezone.utc)
+    assert asm.push(t0, _semi("d02", D2), None) is None
+    assert asm.push(t0 + timedelta(seconds=2), _semi("d01", D1), None) is None
+    payload = asm.push(
+        t0 + timedelta(seconds=10),
+        f'{IMEI}{{"i":"MAD000","rs":"PGet:1"}}',
+        114.6,
+    )
+    assert payload == {
+        "i": IMEI,
+        "d1": D1,
+        "d2": D2,
+        "d3": "1 32516 1051 0 0 0 114.6",
+        "d4": "UNIT111",
+    }
+
+
+def test_group_does_not_mix_after_20s():
+    asm = FrameAssembler()
+    t0 = datetime(2026, 11, 12, tzinfo=timezone.utc)
+    asm.push(t0, _semi("d01", D1), None)
+    asm.push(t0, _semi("d02", D2), None)
+    assert asm.push(t0 + timedelta(seconds=25), f"{IMEI}PPM:1", 114.6) is None
+
+
+def test_control_doses_only_below_two_percent():
+    state, hit = ctrl.decide(None, now=1_000.0, level=120.0, setpoint=130.0)
+    assert hit["send"] is True
+    assert hit["tx"].startswith("RELE(1,")
+    assert 1 <= hit["n"] <= 20
+    assert state.get("last_dose_t") is None
+    state = ctrl.commit_tx({**state, "pending": {"n": hit["n"], "tx": hit["tx"]}}, 1_000.0)
+    _, near = ctrl.decide(state, now=1_200.0, level=129.0, setpoint=130.0)
+    assert near["send"] is False
+    _, above = ctrl.decide(None, now=1_000.0, level=131.0, setpoint=130.0)
+    assert above["send"] is False
+    _, wait = ctrl.decide(state, now=1_030.0, level=119.0, setpoint=130.0)
+    assert wait["send"] is False
+    assert "espera" in wait["reason"]
+
+
+def test_control_gap_is_configurable():
+    state, hit = ctrl.decide(None, now=1_000.0, level=110.0, setpoint=130.0)
+    assert hit["send"] is True
+    state = ctrl.commit_tx({**state, "pending": {"n": hit["n"], "tx": hit["tx"]}}, 1_000.0)
+    _, blocked = ctrl.decide(state, now=1_150.0, level=114.0, setpoint=130.0, gap_s=200)
+    assert blocked["send"] is False
+    assert "200s" in blocked["reason"]
+    _, free = ctrl.decide(state, now=1_150.0, level=114.0, setpoint=130.0, gap_s=60)
+    assert free["send"] is True
+
+
+def test_control_band_percent_is_configurable():
+    _, wide = ctrl.decide(None, now=1_000.0, level=120.0, setpoint=130.0, band_pct=10)
+    assert wide["send"] is False
+    assert "10%" in wide["reason"]
+    _, tight = ctrl.decide(None, now=1_000.0, level=129.0, setpoint=130.0, band_pct=0.5)
+    assert tight["send"] is True
+    _, any_drop = ctrl.decide(None, now=1_000.0, level=127.0, setpoint=130.0, band_pct=0)
+    assert any_drop["send"] is True
+
+
+def test_control_tx_only_after_server_get_and_ack():
+    imei = "869387065279607"
+    state, armed = ctrl.on_frame(
+        None,
+        now=1_000.0,
+        text=f'{imei}{{"rs":"PGet:1"}}',
+        level=120.0,
+        setpoint=130.0,
+    )
+    assert armed["armed"] is True
+    assert armed["send"] is False
+    assert state["pending"]["tx"].startswith("RELE(1,")
+    held, other = ctrl.on_frame(
+        state,
+        now=1_001.0,
+        text=f"{imei}PPM:120.0",
+        level=None,
+        setpoint=130.0,
+    )
+    assert other is None
+    assert held["pending"]["tx"] == state["pending"]["tx"]
+    ready, order = ctrl.on_frame(
+        held,
+        now=1_002.0,
+        text=f"{imei}Server_Get",
+        level=None,
+        setpoint=130.0,
+    )
+    assert order["kind"] == "tx"
+    assert order["send"] is True
+    assert order["tx"] == held["pending"]["tx"]
+    sent = ctrl.commit_tx(ready, 1_002.0)
+    assert "pending" not in sent
+    assert sent["awaiting"]["n"] == order["n"]
+    _, again = ctrl.on_frame(
+        sent,
+        now=1_008.0,
+        text=f"{imei}Server_Get",
+        level=None,
+        setpoint=130.0,
+    )
+    assert again is None
+    done, ack = ctrl.on_frame(
+        sent,
+        now=1_003.0,
+        text=f"{imei}SET_RELE 1 -> {order['n']} OK",
+        level=None,
+        setpoint=130.0,
+    )
+    assert ack["ack"] is True
+    assert ack["ack_text"] == f"SET_RELE 1 -> {order['n']} OK"
+    assert "awaiting" not in done
+    mismatch_state = ctrl.commit_tx(ready, 1_002.0)
+    _, bad = ctrl.on_frame(
+        mismatch_state,
+        now=1_004.0,
+        text=f"{imei}SET_RELE 1 -> 99 OK",
+        level=None,
+        setpoint=130.0,
+    )
+    assert bad["ack"] is False
+
+
+def test_history_window_lima_hour():
+    start, end = history_window("2026-11-11 19:00")
+    assert start.startswith("2026-11-12T00:00:00")
+    assert end.startswith("2026-11-12T01:00:00")
+
+
 if __name__ == "__main__":
     test_split_concat_does_not_post_rs()
     test_forma_a_standard_payload()
     test_rs_and_header_skipped()
     test_forma_b_does_not_map_alarm_to_d02()
     test_hour_key_lima()
+    test_pget_level_is_field_12()
+    test_level_guard_replaces_spike_with_slope()
+    test_level_guard_keeps_a_real_dose_step()
+    test_level_guard_ignores_spike_before_slope()
+    test_identification_code_is_not_an_imei_rule()
+    test_group_posts_termoking_shape()
+    test_group_does_not_mix_after_20s()
+    test_control_doses_only_below_two_percent()
+    test_control_band_percent_is_configurable()
+    test_control_gap_is_configurable()
+    test_control_tx_only_after_server_get_and_ack()
+    test_history_window_lima_hour()
     print("ok")
