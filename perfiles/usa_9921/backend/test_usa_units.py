@@ -17,6 +17,17 @@ def test_extract_and_payload():
     assert "d03" not in payload
 
 
+def test_json_answer_counts_as_unit111():
+    body = '{"i":"NATIONAL_USA_UNIT111","d01":"' + D01 + '","d02":"' + D02 + '","d05":"' + D05 + '"}'
+    unit, frames = extract_frames(body, body.encode().hex())
+    assert unit == "NATIONAL_USA_UNIT111"
+    payload = build_payload(unit, frames)
+    assert payload["i"] == "NATIONAL_USA_UNIT111"
+    assert payload["d01"] == D01
+    assert payload["d02"] == D02
+    assert "d03" not in payload
+
+
 def test_schedule():
     assert leader(0) == "NATIONAL_USA_UNIT111"
     assert followers(0) == ("NATIONAL_USA_UNIT222", "NATIONAL_USA_UNIT333")

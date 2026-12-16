@@ -9,6 +9,7 @@ El ciclo vuelve a UNIT111 al minuto.
 
 from __future__ import annotations
 
+import json
 import re
 
 GROUPS = (
@@ -58,25 +59,66 @@ def gap_s(group: int) -> float:
     return GAP_S[group]
 
 
-def extract_frames(text: str | None, hex_text: str | None) -> tuple[str | None, dict[str, str]]:
-    raw_text = str(text or "")
-    found = UNIT_RE.search(raw_text)
-    unit = found.group(0) if found else None
-    source = re.sub(r"[^0-9A-Fa-f]", "", str(hex_text or "")).upper()
-    if not source:
-        source = re.sub(r"[^0-9A-Fa-f]", "", raw_text).upper()
-    if unit is None and source:
-        try:
-            decoded = bytes.fromhex(source).decode("ascii", errors="ignore")
-        except ValueError:
-            decoded = ""
-        found = UNIT_RE.search(decoded)
-        unit = found.group(0) if found else None
+def _ascii_from_hex(hex_text: str) -> str:
+    cleaned = re.sub(r"[^0-9A-Fa-f]", "", hex_text or "")
+    if len(cleaned) < 2 or len(cleaned) % 2:
+        return ""
+    try:
+        return bytes.fromhex(cleaned).decode("utf-8", errors="ignore")
+    except ValueError:
+        return ""
+
+
+def _frames_in(blob: str) -> dict[str, str]:
     frames: dict[str, str] = {}
-    for match in FRAME_RE.finditer(source):
+    for match in FRAME_RE.finditer((blob or "").upper()):
         opcode = match.group(1).upper()
         if opcode in OP_FIELD and opcode not in frames:
             frames[opcode] = match.group(0).upper()
+    return frames
+
+
+def _json_answer(blob: str) -> tuple[str | None, dict[str, str]]:
+    raw = blob or ""
+    if "{" not in raw or "}" not in raw:
+        return None, {}
+    try:
+        obj = json.loads(raw[raw.index("{") : raw.rindex("}") + 1])
+    except json.JSONDecodeError:
+        return None, {}
+    if not isinstance(obj, dict):
+        return None, {}
+    named = UNIT_RE.search(str(obj.get("i") or ""))
+    unit = named.group(0) if named else None
+    frames: dict[str, str] = {}
+    field_for = {field: opcode for opcode, field in OP_FIELD.items()}
+    for field, opcode in field_for.items():
+        value = obj.get(field)
+        if not isinstance(value, str) or not value.strip():
+            continue
+        inner = _frames_in(value)
+        frames[opcode] = inner.get(opcode) or value.strip().upper()
+    return unit, frames
+
+
+def extract_frames(text: str | None, hex_text: str | None) -> tuple[str | None, dict[str, str]]:
+    raw_text = str(text or "")
+    decoded = _ascii_from_hex(str(hex_text or ""))
+    unit = None
+    for blob in (raw_text, decoded):
+        found = UNIT_RE.search(blob)
+        if found:
+            unit = found.group(0)
+            break
+    frames = _frames_in(re.sub(r"[^0-9A-Fa-f]", "", str(hex_text or "")))
+    for blob in (raw_text, decoded):
+        for opcode, frame in _frames_in(blob).items():
+            frames.setdefault(opcode, frame)
+        named, from_json = _json_answer(blob)
+        if named:
+            unit = named
+        for opcode, frame in from_json.items():
+            frames.setdefault(opcode, frame)
     return unit, frames
 
 
