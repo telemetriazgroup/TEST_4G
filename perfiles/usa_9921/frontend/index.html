@@ -300,9 +300,9 @@
       <div class="filters" style="padding:0 0 .6rem">
         <input type="url" id="homoUrl" value="http://161.132.53.51:9050/TermoKing/" aria-label="Enlace activo" style="min-width:22rem" />
         <input type="url" id="homoUrl2" value="http://161.132.206.104:9050/Datos/" aria-label="Enlace de respaldo" style="min-width:22rem" />
-        <input type="number" id="homoInterval" min="10" max="300" value="30" aria-label="Segundos entre consultas" style="width:5rem" />
+        <input type="number" id="homoInterval" min="45" max="300" value="60" aria-label="Segundos para volver a UNIT111" style="width:5rem" />
         <button type="button" id="btnHomoSave" class="btn primary">Guardar enlaces</button>
-        <span id="homoUrlState" class="hint">Consulta cada 30 s. El segundo enlace solo se usa si el primero no responde.</span>
+        <span id="homoUrlState" class="hint">UNIT111 cada minuto. Si responde, 222 y 333 a los 15 s. Si no, 444 y luego 555 a los 20 s.</span>
       </div>
       <div id="sentWrap" class="hours-wrap">
         <table class="capture-table" id="sentTable">

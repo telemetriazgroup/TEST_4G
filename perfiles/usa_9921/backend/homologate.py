@@ -37,9 +37,9 @@ def _interval(value) -> float:
     try:
         seconds = float(value)
     except (TypeError, ValueError):
-        seconds = 30.0
-    if seconds < 10:
-        return 10.0
+        seconds = 60.0
+    if seconds < 45:
+        return 45.0
     if seconds > 300:
         return 300.0
     return seconds
@@ -67,7 +67,7 @@ def env_url2() -> str:
 def env_interval_s() -> float:
     if "interval_s" in _runtime:
         return _interval(_runtime.get("interval_s"))
-    return _interval(os.getenv("USA_POLL_S", "30"))
+    return _interval(os.getenv("USA_POLL_S", "60"))
 
 
 def env_unit() -> str:

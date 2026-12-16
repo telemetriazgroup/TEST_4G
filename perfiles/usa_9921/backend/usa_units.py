@@ -1,9 +1,10 @@
 """Consulta NATIONAL_USA_UNIT y arma el JSON para la API.
 
-Grupo 1, una conexión: UNIT111, UNIT222, UNIT333.
-Grupo 2, la otra conexión: UNIT444, UNIT555.
+Grupo 1, una conexión: UNIT111, y si responde, UNIT222 y UNIT333 cada 15 s.
+Grupo 2, la otra conexión: si UNIT111 no responde, UNIT444, y si responde, UNIT555 a los 20 s.
 Cada unidad se pide con NATIONAL_USA_UNITnnn_GET_DATA.
 La respuesta se parte en tramas 1B02040000 … 1B04.
+El ciclo vuelve a UNIT111 al minuto.
 """
 
 from __future__ import annotations
@@ -23,6 +24,9 @@ OP_FIELD = {
     "82A703": "d04",
     "82A706": "d05",
 }
+# Espera para decidir que la unidad no contestó, y hueco antes de la siguiente.
+PROBE_TIMEOUT_S = 8.0
+GAP_S = (15.0, 20.0)
 
 
 def command_for(unit: str) -> str:
@@ -42,31 +46,16 @@ def assign_groups(live: list[str], bound: dict[str, int]) -> dict[str, int]:
     return {addr: group for addr, group in bound.items() if addr in live_set and group in (0, 1)}
 
 
-def plan_commands(live: list[str], bound: dict[str, int], prefer: dict[str, int] | None = None) -> list[tuple[str, str, bool]]:
-    """Devuelve (addr, unidad, es_sondeo).
+def leader(group: int) -> str:
+    return GROUPS[group][0]
 
-    Una conexión ya identificada recibe las unidades de su grupo.
-    Una conexión nueva solo recibe la primera unidad de un grupo libre,
-    para ver cuál de las dos líneas es.
-    """
-    prefer = prefer or {}
-    live_set = [addr for addr in dict.fromkeys(live) if addr]
-    bound = assign_groups(live_set, bound)
-    used = set(bound.values())
-    sends: list[tuple[str, str, bool]] = []
-    for addr in sorted(live_set):
-        if addr in bound:
-            for unit in GROUPS[bound[addr]]:
-                sends.append((addr, unit, False))
-            continue
-        free = [group for group in (0, 1) if group not in used]
-        if not free:
-            continue
-        wanted = prefer.get(addr, free[0])
-        group = wanted if wanted in free else free[0]
-        used.add(group)
-        sends.append((addr, GROUPS[group][0], True))
-    return sends
+
+def followers(group: int) -> tuple[str, ...]:
+    return GROUPS[group][1:]
+
+
+def gap_s(group: int) -> float:
+    return GAP_S[group]
 
 
 def extract_frames(text: str | None, hex_text: str | None) -> tuple[str | None, dict[str, str]]:

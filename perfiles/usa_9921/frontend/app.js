@@ -1582,7 +1582,7 @@
       if (els.homoInterval && data.interval_s) els.homoInterval.value = data.interval_s;
       if (els.homoUrlState) {
         els.homoUrlState.textContent = data.url
-          ? `Activo: ${data.url}` + (data.url2 ? `. Respaldo si no responde: ${data.url2}` : ". Sin respaldo.") + `. Consulta cada ${data.interval_s || 30} s.`
+          ? `Activo: ${data.url}` + (data.url2 ? `. Respaldo si no responde: ${data.url2}` : ". Sin respaldo.") + `. UNIT111 cada ${data.interval_s || 60} s.`
           : "Sin enlace activo.";
       }
     } catch (e) {
@@ -1592,7 +1592,7 @@
   if (els.btnHomoSave) els.btnHomoSave.addEventListener("click", async () => {
     const url = (els.homoUrl && els.homoUrl.value || "").trim();
     const url2 = (els.homoUrl2 && els.homoUrl2.value || "").trim();
-    const interval_s = Number(els.homoInterval && els.homoInterval.value || 30);
+    const interval_s = Number(els.homoInterval && els.homoInterval.value || 60);
     if (els.homoUrlState) els.homoUrlState.textContent = "Guardando…";
     try {
       const r = await fetch(`${API}/api/homologate/settings`, {
@@ -1604,7 +1604,7 @@
       if (!r.ok) throw new Error(data.detail || data.error || r.statusText);
       if (els.homoUrlState) {
         els.homoUrlState.textContent = data.url
-          ? `Activo: ${data.url}` + (data.url2 ? `. Respaldo si no responde: ${data.url2}` : ". Sin respaldo.") + `. Consulta cada ${data.interval_s || 30} s.`
+          ? `Activo: ${data.url}` + (data.url2 ? `. Respaldo si no responde: ${data.url2}` : ". Sin respaldo.") + `. UNIT111 cada ${data.interval_s || 60} s.`
           : "Sin enlace activo.";
       }
     } catch (e) {

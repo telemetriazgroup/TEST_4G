@@ -299,11 +299,12 @@ async def close_session_by_addr(addr: str) -> None:
 # ---------------------------------------------------------------------------
 
 # ---------------------------------------------------------------------------
-# Consulta NATIONAL_USA cada 30 s y envío a la API
+# Consulta NATIONAL_USA: UNIT111 cada minuto. Si responde, 222 y 333 a los
+# 15 s. Si no, UNIT444 y, si responde, 555 a los 20 s. Las dos conexiones
+# corren a la vez para cubrir los 5 equipos dentro del minuto.
 # ---------------------------------------------------------------------------
 
 _usa_bound: dict[str, int] = {}
-_usa_prefer: dict[str, int] = {}
 _usa_buf: dict[str, dict[str, Any]] = {}
 _usa_expect: dict[str, str] = {}
 _usa_quiet: dict[str, asyncio.Event] = {}
@@ -313,13 +314,13 @@ _usa_lock = asyncio.Lock()
 async def _load_usa_settings() -> None:
     doc = await db.settings.find_one({"_id": "homologate"})
     if not doc:
-        homo.set_runtime(url=homo.DEFAULT_URL, url2=homo.DEFAULT_URL2, enabled=True, interval_s=30)
+        homo.set_runtime(url=homo.DEFAULT_URL, url2=homo.DEFAULT_URL2, enabled=True, interval_s=60)
         return
     homo.set_runtime(
         url=str(doc.get("url") if doc.get("url") is not None else homo.DEFAULT_URL),
         url2=str(doc.get("url2") if doc.get("url2") is not None else homo.DEFAULT_URL2),
         enabled=bool(doc.get("enabled", True)),
-        interval_s=doc.get("interval_s", 30),
+        interval_s=doc.get("interval_s", 60),
     )
 
 
@@ -360,15 +361,15 @@ async def _usa_send(addr: str, unit: str) -> None:
         log.exception("usa send %s %s", addr, unit)
 
 
-async def _usa_publish(unit: str) -> None:
+async def _usa_publish(addr: str) -> None:
     async with _usa_lock:
-        buf = _usa_buf.get(unit) or {}
+        buf = _usa_buf.get(addr) or {}
         frames = dict(buf.get("frames") or {})
-        addr = buf.get("addr")
+        unit = buf.get("unit")
         session_id = buf.get("session_id")
         ip = buf.get("ip")
-        if unit in _usa_buf:
-            _usa_buf[unit]["frames"] = {}
+        if addr in _usa_buf:
+            _usa_buf[addr]["frames"] = {}
     payload = usa_units.build_payload(unit, frames)
     if not payload or not homo.env_enabled() or not (homo.env_url() or homo.env_url2()):
         return
@@ -414,36 +415,87 @@ async def _usa_note(doc: dict[str, Any]) -> None:
         return
     async with _usa_lock:
         unit = named or _usa_expect.get(addr or "")
-        if not unit:
+        if not unit or not addr:
             return
         group = usa_units.unit_group(unit)
-        if group is not None and addr:
-            for other, owned in list(_usa_bound.items()):
-                if owned == group and other != addr:
-                    _usa_bound.pop(other, None)
-            _usa_bound[addr] = group
-        buf = _usa_buf.setdefault(unit, {})
+        if group is not None:
+            owner = next((other for other, owned in _usa_bound.items() if owned == group), None)
+            if owner is None or owner == addr:
+                _usa_bound[addr] = group
+        buf = _usa_buf.setdefault(addr, {})
+        if buf.get("unit") != unit:
+            buf["frames"] = {}
+            buf["unit"] = unit
         buf.setdefault("frames", {}).update(frames)
-        buf["addr"] = addr
         buf["session_id"] = doc.get("session_id")
         buf["ip"] = doc.get("ip")
     _usa_ping(addr)
 
 
-async def _usa_collect(addr: str, unit: str) -> None:
+def _usa_group_taken(group: int, addr: str) -> bool:
+    return any(other != addr and owned == group for other, owned in _usa_bound.items())
+
+
+async def _usa_ask(addr: str, unit: str) -> bool:
+    """Manda el GET_DATA y espera trama. True solo si esa conexión contestó."""
     async with _usa_lock:
         _usa_expect[addr] = unit
         event = asyncio.Event()
         _usa_quiet[addr] = event
+        _usa_buf[addr] = {"frames": {}, "unit": unit}
     await _usa_send(addr, unit)
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + usa_units.PROBE_TIMEOUT_S
     while time.monotonic() < deadline:
         event.clear()
-        try:
-            await asyncio.wait_for(event.wait(), timeout=1.2)
-        except asyncio.TimeoutError:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
             break
-    await _usa_publish(unit)
+        try:
+            await asyncio.wait_for(event.wait(), timeout=min(1.2, remaining))
+        except asyncio.TimeoutError:
+            async with _usa_lock:
+                ready = bool((_usa_buf.get(addr) or {}).get("frames"))
+            if ready:
+                break
+    async with _usa_lock:
+        buf = _usa_buf.get(addr) or {}
+        ready = bool(buf.get("frames")) and buf.get("unit") == unit
+    if not ready:
+        return False
+    await _usa_publish(addr)
+    return True
+
+
+async def _usa_rest(addr: str, group: int) -> None:
+    for unit in usa_units.followers(group):
+        await asyncio.sleep(usa_units.gap_s(group))
+        await _usa_ask(addr, unit)
+
+
+async def _usa_run_addr(addr: str) -> None:
+    async with _usa_lock:
+        group = _usa_bound.get(addr)
+    if group is None:
+        if await _usa_ask(addr, usa_units.leader(0)):
+            await _usa_rest(addr, 0)
+            return
+        async with _usa_lock:
+            if _usa_group_taken(1, addr):
+                return
+        if await _usa_ask(addr, usa_units.leader(1)):
+            await _usa_rest(addr, 1)
+        return
+    if not await _usa_ask(addr, usa_units.leader(group)):
+        async with _usa_lock:
+            if _usa_bound.get(addr) == group:
+                _usa_bound.pop(addr, None)
+            other = 1 - group
+            if _usa_group_taken(other, addr):
+                return
+        if await _usa_ask(addr, usa_units.leader(other)):
+            await _usa_rest(addr, other)
+        return
+    await _usa_rest(addr, group)
 
 
 async def _usa_poll_loop() -> None:
@@ -454,14 +506,8 @@ async def _usa_poll_loop() -> None:
             live = await _usa_live_addrs()
             async with _usa_lock:
                 _usa_bound = usa_units.assign_groups(live, _usa_bound)
-                sends = usa_units.plan_commands(live, _usa_bound, _usa_prefer)
-            probed = [addr for addr, _unit, probe in sends if probe]
-            for addr, unit, _probe in sends:
-                await _usa_collect(addr, unit)
-            async with _usa_lock:
-                for addr in probed:
-                    if addr not in _usa_bound:
-                        _usa_prefer[addr] = 1 - int(_usa_prefer.get(addr, 0))
+            if live:
+                await asyncio.gather(*[_usa_run_addr(addr) for addr in live])
         except Exception:
             log.exception("consulta usa")
         elapsed = time.monotonic() - started
