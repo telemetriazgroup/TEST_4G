@@ -265,7 +265,7 @@ def counts(container: str, db: str) -> dict:
 const d = db.getSiblingDB("{db}");
 const cols = ["messages","sessions","devices","saasa_envios","starcool_envios","client_users","tk_intervals","connect_tx"];
 const out = {{}};
-cols.forEach(c => {{ out[c] = d.getCollection(c).countDocuments(); }});
+cols.forEach(c => {{ out[c] = d.getCollection(c).estimatedDocumentCount(); }});
 const last = d.messages.find({{}}, {{ts:1}}).sort({{ts:-1}}).limit(1).toArray()[0];
 out.last = last ? last.ts : null;
 print(JSON.stringify(out));
@@ -1130,7 +1130,6 @@ PAGE = """<!DOCTYPE html>
     async function refrescar() {
       paint(await api("/api/estado"));
       paintHist(await api("/api/historial"));
-      if (abierto) paintDetalle(await api("/api/puertos/" + abierto + "/comprobar"));
     }
     async function load() {
       try {
