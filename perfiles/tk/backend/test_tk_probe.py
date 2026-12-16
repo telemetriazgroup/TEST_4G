@@ -2,7 +2,9 @@
 
 import asyncio
 
-from homologate import TK_CMD_D02, TK_CMD_D03, parse_poll_minutes, poll_minutes_for
+from datetime import datetime, timedelta, timezone
+
+from homologate import TK_CMD_D02, TK_CMD_D03, first_wait_left, parse_poll_minutes, poll_minutes_for
 from tk_analysis import BY_ID, build_frame, decode_pasted
 from tk_probe import autosend_allowed, run_probe
 
@@ -23,28 +25,35 @@ def _value(decoded, name):
 
 
 def test_poll_minutes_general_and_per_imei():
-    assert parse_poll_minutes(1) == 1
+    assert parse_poll_minutes(2) == 2
     assert parse_poll_minutes("4") == 4
-    try:
-        parse_poll_minutes(0)
-        raise AssertionError("cero")
-    except ValueError:
-        pass
-    try:
-        parse_poll_minutes(61)
-        raise AssertionError("61")
-    except ValueError:
-        pass
+    assert parse_poll_minutes(10) == 10
+    for bad in (0, 1, 11, 61):
+        try:
+            parse_poll_minutes(bad)
+            raise AssertionError(bad)
+        except ValueError:
+            pass
     own = {
         "869387065275625": 3,
         "869387065275548": 2,
         "869387065334482": 4,
     }
-    assert poll_minutes_for(1, own, None) == 1
-    assert poll_minutes_for(1, own, "869387065333990") == 1
+    assert poll_minutes_for(2, own, None) == 2
+    assert poll_minutes_for(2, own, "869387065333990") == 2
     assert poll_minutes_for(1, own, "869387065275625") == 3
     assert poll_minutes_for(1, own, "869387065275548") == 2
     assert poll_minutes_for(1, own, "869387065334482") == 4
+
+
+def test_first_connection_waits_three_minutes():
+    now = datetime(2026, 12, 16, 20, 0, tzinfo=timezone.utc)
+    assert first_wait_left(None, now) == 1.0
+    assert first_wait_left(now, now) == 180.0
+    assert first_wait_left(now - timedelta(seconds=179), now) == 1.0
+    assert first_wait_left(now - timedelta(seconds=180), now) == 0.0
+    assert first_wait_left(now - timedelta(seconds=180), now, spread_s=20) == 20.0
+    assert first_wait_left(now - timedelta(minutes=10), now, spread_s=20) == 0.0
 
 
 def test_catalog_matches_cycle_commands():
@@ -143,6 +152,7 @@ def test_probe_decodes_and_does_not_build_post():
 
 if __name__ == "__main__":
     test_poll_minutes_general_and_per_imei()
+    test_first_connection_waits_three_minutes()
     test_catalog_matches_cycle_commands()
     test_hold_stops_autosend()
     test_trip_clock_and_unit_mode()

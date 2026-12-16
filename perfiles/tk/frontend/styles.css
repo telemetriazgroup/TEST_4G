@@ -712,6 +712,25 @@ body.is-client .layout { display: none; }
 .type-int { background: #efe6d4; color: #6b4a12; }
 .type-json { background: #e8e0f0; color: #4a2d6b; }
 
+.saasa-units {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  padding: 0 0.75rem 0.5rem;
+}
+.saasa-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 9rem;
+  padding: 0.4rem 0.55rem;
+  border: 1px solid #d5dde6;
+  border-radius: 8px;
+  background: #f7f9fb;
+  font-size: 0.72rem;
+}
+.saasa-chip.off { opacity: 0.72; }
+
 .st-ok { background: #d7efe9; color: #0a5c54; }
 .st-error { background: #f5d4d4; color: #8a1414; }
 .st-queued, .st-sending { background: #efe6d4; color: #6b4a12; }

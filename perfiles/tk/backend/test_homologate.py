@@ -114,6 +114,36 @@ def test_tk_response_splits_imei_and_blocks():
     }
 
 
+RX_SIN_SEPARADOR_D02 = (
+    "383639333837303636363134373337"
+    "1b0204000082a700ebfefe7f4dff16ff5501b202ff7f0301fe7ffe7ffe7ffe7f2500"
+    "fe7ffe7ffe7f89013c00000000000000fe7ffe7f00000000270375050300ce090200"
+    "3955fe00fe7ffe7febfe4dfffe7f000003002101fe7fff7fb0ef1b04"
+)
+RX_SIN_SEPARADOR_D03 = (
+    "383639333837303636363134373337"
+    "1b0204000082a7010100f8f86400030100fe00fe7ffe7ffe7ffe7f0807060000ffffffff22791b04"
+)
+
+
+def test_tk_response_without_separator():
+    """869387066614737 pega la trama al IMEI. El ffffffff de 82A701 va dentro del dato."""
+    d02 = parse_tk_rx(RX_SIN_SEPARADOR_D02)
+    d03 = parse_tk_rx(RX_SIN_SEPARADOR_D03)
+    assert d02["imei"] == "869387066614737"
+    assert d02["opcode"] == "82a700"
+    assert d02["payload"].startswith("1b0204000082a700")
+    assert d02["payload"].endswith("1b04")
+    assert d03["imei"] == "869387066614737"
+    assert d03["opcode"] == "82a701"
+    assert d03["payload"].startswith("1b0204000082a701")
+    assert "ffffffff22791b04" in d03["payload"]
+    payload = build_tk_payload(d02["imei"], d02["payload"], d03["payload"])
+    assert payload["i"] == "869387066614737"
+    assert payload["d02"] == d02["payload"]
+    assert payload["d03"] == d03["payload"]
+
+
 def test_hour_key_lima():
     assert hour_key("2026-09-09T15:26:41.752381Z") == "2026-09-09 10:00"
     assert date_key("2026-09-09T15:26:41.752381Z") == "2026-09-09"
@@ -125,5 +155,6 @@ if __name__ == "__main__":
     test_rs_and_header_skipped()
     test_forma_b_does_not_map_alarm_to_d02()
     test_tk_response_splits_imei_and_blocks()
+    test_tk_response_without_separator()
     test_hour_key_lima()
     print("ok")

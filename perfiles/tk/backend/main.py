@@ -33,6 +33,7 @@ import tk_analysis
 import tk_probe
 import history_nav as hnav
 import homologate as homo
+import imei_roster as roster
 import reglas as regl
 
 MONGO_URL = os.getenv("MONGO_URL", "mongodb://mongo:27017")
@@ -42,6 +43,7 @@ _tk_tasks: dict[str, asyncio.Task] = {}
 _tk_inbox: dict[str, asyncio.Queue] = {}
 _tk_hold: set[str] = set()
 _tk_locks: dict[str, asyncio.Lock] = {}
+_tk_post_sem = asyncio.Semaphore(8)
 
 app = FastAPI(title="TEST_4G Backend", version="1.1.0")
 app.add_middleware(
@@ -362,6 +364,8 @@ async def startup() -> None:
     await db.comandos.create_index([("enqueued_at", -1)])
     await _restore_homologate_queue()
     asyncio.create_task(_homologate_queue_worker())
+    await roster.ensure_indexes(db)
+    asyncio.create_task(roster.snapshot_loop(db, _now))
     asyncio.create_task(_tk_resume_connected())
     asyncio.create_task(_seguimiento_worker())
     asyncio.create_task(_backfill_seguimiento())
@@ -390,6 +394,7 @@ async def disconnect_all():
         {"is_active": True},
         {"$set": {"is_active": False, "ended_at": now, "last_seen": now}},
     )
+    await roster.mark_all_offline(db, now)
     await broadcast({"type": "disconnect_all"})
     return {"ok": True, "modified": result.modified_count}
 
@@ -408,11 +413,18 @@ async def internal_connect(body: ConnectBody):
         "last_seen": now,
         "session_id": session_id,
     }
+    if body.imei:
+        set_doc["imei_seen_at"] = now
     if body.tcp_header:
         set_doc["tcp_header"] = body.tcp_header
     await db.devices.update_one(
         {"addr": body.addr},
-        {"$set": set_doc, "$unset": {"disconnected_at": ""}},
+        {
+            "$set": set_doc,
+            "$unset": {"disconnected_at": ""}
+            if body.imei
+            else {"disconnected_at": "", "imei_seen_at": ""},
+        },
         upsert=True,
     )
     # Otras conexiones de la misma IP quedan huérfanas en devices
@@ -450,6 +462,7 @@ async def internal_disconnect(body: dict):
         {"$set": {"is_connected": False, "disconnected_at": now}},
     )
     await close_session_by_addr(addr)
+    await roster.mark_offline(db, addr, now)
     _tk_stop(addr)
     await broadcast({"type": "disconnect", "addr": addr, "ip": body.get("ip")})
     return {"ok": True}
@@ -595,9 +608,20 @@ async def _tk_note_rx(addr: str | None, raw: str, session_id: str | None) -> Non
     parsed["at"] = time.monotonic()
     imei = parsed.get("imei")
     if imei:
+        await db.devices.update_one(
+            {"addr": addr, "imei_seen_at": {"$exists": False}},
+            {"$set": {"imei": imei, "imei_seen_at": _now()}},
+        )
         await db.devices.update_one({"addr": addr}, {"$set": {"imei": imei}})
         if session_id:
             await db.sessions.update_one({"session_id": session_id}, {"$set": {"imei": imei}})
+        await roster.note(
+            db,
+            imei=imei,
+            addr=addr,
+            when=_now(),
+            info=parsed.get("opcode") in {"82a700", "82a701"},
+        )
     box = _tk_inbox.get(addr)
     if not box:
         return
@@ -648,8 +672,84 @@ async def _tk_wait_opcode(addr: str, opcode: str, sent_at: float, timeout: float
             return item
 
 
+_tk_last: dict[str, dict[str, Any]] = {}
+_tk_last_seeded = False
+_tk_last_lock = asyncio.Lock()
+
+
+def _tk_remember(
+    addr: str,
+    ip: str,
+    payload: dict[str, Any] | None,
+    status: str,
+    error: str | None,
+    http_status: int | None,
+    ts: str,
+) -> None:
+    imei = (payload or {}).get("i") or None
+    entry = {
+        "i": imei,
+        "addr": addr,
+        "ip": ip,
+        "status": status,
+        "error": error,
+        "http_status": http_status,
+        "ts": ts,
+    }
+    if imei:
+        _tk_last[str(imei)] = entry
+        if addr:
+            _tk_last.pop(f"addr:{addr}", None)
+    elif addr:
+        _tk_last[f"addr:{addr}"] = entry
+
+
+async def _tk_seed_last() -> None:
+    """Una sola lectura reciente. Después el tablero se actualiza en memoria."""
+    global _tk_last_seeded
+    if _tk_last_seeded:
+        return
+    async with _tk_last_lock:
+        if _tk_last_seeded:
+            return
+        try:
+            rows = await (
+                db.homologate_log.find(
+                    {"source": "live"},
+                    {
+                        "_id": 0,
+                        "ts": 1,
+                        "i": 1,
+                        "status": 1,
+                        "http_status": 1,
+                        "error": 1,
+                        "addr": 1,
+                        "ip": 1,
+                    },
+                )
+                .sort("ts", -1)
+                .limit(1500)
+                .to_list(1500)
+            )
+        except Exception:
+            log.exception("tk: no se pudo leer el último envío por equipo")
+            rows = []
+        for row in reversed(rows):
+            _tk_remember(
+                row.get("addr") or "",
+                row.get("ip") or "",
+                {"i": row.get("i")} if row.get("i") else None,
+                row.get("status") or "error",
+                row.get("error"),
+                row.get("http_status"),
+                row.get("ts") or "",
+            )
+        _tk_last_seeded = True
+
+
 async def _tk_log(addr: str, ip: str, session_id: str | None, payload: dict[str, Any] | None, status: str, error: str | None, http_status: int | None) -> None:
     now = _now()
+    _tk_remember(addr, ip, payload, status, error, http_status, now)
     doc = {
         "ts": now,
         "i": (payload or {}).get("i"),
@@ -668,6 +768,18 @@ async def _tk_log(addr: str, ip: str, session_id: str | None, payload: dict[str,
         await db.homologate_log.insert_one(doc)
     except Exception:
         log.exception("tk: no se pudo registrar enviadas")
+    if doc.get("i"):
+        await roster.note(
+            db,
+            imei=doc.get("i"),
+            addr=addr,
+            ip=ip,
+            when=now,
+            info=bool(payload and payload.get("d02")),
+            api_status=status,
+            api_error=error,
+            http_status=http_status,
+        )
     await broadcast({"type": "homologate", "status": status, "i": doc.get("i"), "addr": addr})
 
 
@@ -692,12 +804,24 @@ async def _tk_one_cycle(addr: str, ip: str, session_id: str | None, known_imei: 
     if not imei or not d02 or not d03:
         missing = "sin IMEI" if not imei else "sin d02" if not d02 else "sin d03"
         await _tk_log(addr, ip, session_id, None, "error", missing, None)
+        if imei:
+            await roster.note(
+                db,
+                imei=imei,
+                addr=addr,
+                ip=ip,
+                when=_now(),
+                info=bool(d02),
+                api_status="error",
+                api_error=missing,
+            )
         return "incomplete"
     payload = homo.build_tk_payload(imei, d02, d03)
     if not homo.env_enabled():
         await _tk_log(addr, ip, session_id, payload, "error", "disabled", None)
         return "disabled"
-    http_status, err = await _post_json(homo.tk_url(), payload)
+    async with _tk_post_sem:
+        http_status, err = await _post_json(homo.tk_url(), payload)
     await _tk_log(
         addr,
         ip,
@@ -718,21 +842,42 @@ def _clean_imei(raw: str | None) -> str:
     return imei
 
 
+def _tk_spread_s(addr: str) -> float:
+    return float(sum(ord(ch) for ch in addr) % 30)
+
+
+def _tk_grace_left(seen_at: str | None, addr: str) -> float:
+    if not seen_at:
+        return 1.0
+    raw = str(seen_at).replace("Z", "+00:00")
+    try:
+        seen = datetime.fromisoformat(raw)
+    except ValueError:
+        return 0.0
+    return homo.first_wait_left(seen, datetime.now(timezone.utc), _tk_spread_s(addr))
+
+
 async def _tk_schedule() -> dict[str, Any]:
-    general = 1
+    general = homo.POLL_MINUTES_MIN
     doc = await db.tk_intervals.find_one({"_id": "general"}, {"minutes": 1})
-    if doc:
+    if doc and doc.get("minutes") is not None:
         try:
             general = homo.parse_poll_minutes(doc.get("minutes"))
         except ValueError:
-            general = 1
+            general = max(homo.POLL_MINUTES_MIN, min(homo.POLL_MINUTES_MAX, int(doc.get("minutes") or homo.POLL_MINUTES_MIN)))
     cursor = db.tk_intervals.find({"kind": "imei"}, {"minutes": 1})
     overrides = []
     async for row in cursor:
         try:
             minutes = homo.parse_poll_minutes(row.get("minutes"))
-        except ValueError:
-            continue
+        except (ValueError, TypeError):
+            try:
+                minutes = max(
+                    homo.POLL_MINUTES_MIN,
+                    min(homo.POLL_MINUTES_MAX, int(row.get("minutes"))),
+                )
+            except (TypeError, ValueError):
+                continue
         overrides.append({"imei": str(row["_id"]), "minutes": minutes})
     overrides.sort(key=lambda row: row["imei"])
     return {"minutes": general, "overrides": overrides}
@@ -755,11 +900,18 @@ def _tk_lock(addr: str) -> asyncio.Lock:
 async def _tk_poll_loop(addr: str, ip: str, session_id: str | None) -> None:
     try:
         while True:
-            dev = await db.devices.find_one({"addr": addr}, {"is_connected": 1, "imei": 1, "session_id": 1, "ip": 1})
+            dev = await db.devices.find_one(
+                {"addr": addr},
+                {"is_connected": 1, "imei": 1, "imei_seen_at": 1, "session_id": 1, "ip": 1},
+            )
             if not dev or not dev.get("is_connected"):
                 return
             if not tk_probe.autosend_allowed(addr in _tk_hold):
                 await asyncio.sleep(0.4)
+                continue
+            left = _tk_grace_left(dev.get("imei_seen_at"), addr)
+            if left > 0:
+                await asyncio.sleep(min(5.0, left))
                 continue
             cycle = time.monotonic()
             try:
@@ -1669,6 +1821,98 @@ def _sent_in_window(ts: str | None, date_from: str | None, date_to: str | None) 
     if window.get("$lt") and ts >= window["$lt"]:
         return False
     return True
+
+
+@app.get("/api/imei/roster")
+async def imei_roster_report():
+    data = await roster.report(db, _now())
+    data["profile"] = "tk"
+    return data
+
+
+@app.get("/api/tk/board")
+async def tk_board():
+    """Una ficha por conexión y por IMEI: último POST a la API, sin recorrer el histórico."""
+    await _tk_seed_last()
+    live = await db.devices.find(
+        {"is_connected": True},
+        {"_id": 0, "addr": 1, "ip": 1, "imei": 1},
+    ).to_list(500)
+    cards: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    def take(card: dict[str, Any]) -> None:
+        imei = card.get("i")
+        addr = card.get("addr")
+        if imei:
+            seen.add(str(imei))
+        if addr:
+            seen.add(f"addr:{addr}")
+        cards.append(card)
+
+    for dev in live:
+        imei = dev.get("imei") or None
+        last = _tk_last.get(str(imei)) if imei else None
+        if last is None and dev.get("addr"):
+            last = _tk_last.get(f"addr:{dev.get('addr')}")
+        last = last or {}
+        take(
+            {
+                "i": last.get("i") or imei,
+                "addr": dev.get("addr"),
+                "ip": dev.get("ip"),
+                "status": last.get("status") or "pending",
+                "error": last.get("error"),
+                "http_status": last.get("http_status"),
+                "ts": last.get("ts"),
+                "live": True,
+            }
+        )
+    for key, last in _tk_last.items():
+        imei = last.get("i")
+        addr = last.get("addr")
+        if (imei and str(imei) in seen) or (addr and f"addr:{addr}" in seen) or key in seen:
+            continue
+        take(
+            {
+                "i": imei,
+                "addr": addr,
+                "ip": last.get("ip"),
+                "status": last.get("status") or "error",
+                "error": last.get("error"),
+                "http_status": last.get("http_status"),
+                "ts": last.get("ts"),
+                "live": False,
+            }
+        )
+        if len(cards) >= 200:
+            break
+
+    def rank(card: dict[str, Any]) -> int:
+        if card.get("live") and card.get("status") != "ok":
+            return 0
+        if card.get("live"):
+            return 1
+        if card.get("status") != "ok":
+            return 2
+        return 3
+
+    cards.sort(key=lambda card: str(card.get("ts") or ""), reverse=True)
+    cards.sort(key=rank)
+    ok = sum(1 for card in cards if card.get("live") and card.get("status") == "ok")
+    bad = sum(1 for card in cards if card.get("live") and card.get("status") not in {"ok", "pending"})
+    waiting = sum(1 for card in cards if card.get("live") and card.get("status") == "pending")
+    with_imei = sum(1 for card in cards if card.get("live") and card.get("i"))
+    return {
+        "enabled": homo.env_enabled(),
+        "host": homo.destination_host(homo.tk_url()),
+        "live_sessions": len(live),
+        "with_imei": with_imei,
+        "ok": ok,
+        "error": bad,
+        "pending": waiting,
+        "items": cards,
+    }
 
 
 @app.get("/api/homologate/sent")

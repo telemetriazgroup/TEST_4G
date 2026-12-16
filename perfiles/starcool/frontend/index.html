@@ -128,6 +128,10 @@
       Starcool
       <small>hex · IMEI · POST METRO</small>
     </button>
+    <button type="button" class="tab" data-tab="equipos" role="tab" aria-selected="false">
+      Equipos
+      <small>IMEI · IP · silencio 2 h</small>
+    </button>
     <button type="button" class="tab" data-tab="status" role="tab" aria-selected="false">
       Seguimiento
       <small>decodificado · por fecha</small>
@@ -358,6 +362,35 @@
         </table>
       </div>
       <p id="emptyStarcool" class="empty show">Aún no hay envíos. Con un equipo en TCP 9914 el poller consulta cada minuto y registra el POST aquí.</p>
+    </section>
+
+    <!-- EQUIPOS -->
+    <section class="panel monitor tab-panel" id="panelEquipos">
+      <div class="panel-head">
+        <h2>Equipos por IMEI</h2>
+        <span id="equiposCount" class="badge">0</span>
+        <button type="button" id="btnEquiposRefresh" class="btn ghost">Actualizar</button>
+        <button type="button" id="btnEquiposLive" class="btn primary">Descargar conectados</button>
+        <button type="button" id="btnEquiposSilent" class="btn ghost">Descargar sin datos +2 h</button>
+      </div>
+      <p id="equiposMeta" class="hint">La cuenta empieza con esta versión. Cada IMEI guarda las IP y puertos por los que se conectó.</p>
+      <div id="equiposStats" class="hours-wrap"></div>
+      <div id="equiposWrap" class="hours-wrap">
+        <table class="capture-table">
+          <thead>
+            <tr>
+              <th>IMEI</th>
+              <th>Ahora</th>
+              <th>Conexiones</th>
+              <th>IP:puerto</th>
+              <th>Última información</th>
+              <th>Último POST</th>
+            </tr>
+          </thead>
+          <tbody id="equiposBody"></tbody>
+        </table>
+      </div>
+      <p id="emptyEquipos" class="empty show">Todavía no hay IMEI registrados. Aparecen cuando un equipo contesta el ciclo.</p>
     </section>
 
     <!-- SEGUIMIENTO -->

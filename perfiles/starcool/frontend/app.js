@@ -311,6 +311,12 @@
     sentSource: document.getElementById("sentSource"),
     btnRefreshSent: document.getElementById("btnRefreshSent"),
     panelStarcool: document.getElementById("panelStarcool"),
+    panelEquipos: document.getElementById("panelEquipos"),
+    equiposBody: document.getElementById("equiposBody"),
+    equiposMeta: document.getElementById("equiposMeta"),
+    equiposCount: document.getElementById("equiposCount"),
+    equiposStats: document.getElementById("equiposStats"),
+    emptyEquipos: document.getElementById("emptyEquipos"),
     starcoolCount: document.getElementById("starcoolCount"),
     starcoolMeta: document.getElementById("starcoolMeta"),
     starcoolStatus: document.getElementById("starcoolStatus"),
@@ -588,6 +594,7 @@
       els.panelArchive.classList.toggle("active", activeTab === "archive");
       if (els.panelSent) els.panelSent.classList.toggle("active", activeTab === "sent");
       if (els.panelStarcool) els.panelStarcool.classList.toggle("active", activeTab === "starcool");
+      if (els.panelEquipos) els.panelEquipos.classList.toggle("active", activeTab === "equipos");
       if (els.panelStatus) els.panelStatus.classList.toggle("active", activeTab === "status");
       if (els.panelCmd) els.panelCmd.classList.toggle("active", activeTab === "cmd");
       if (els.panelReglas) els.panelReglas.classList.toggle("active", activeTab === "reglas");
@@ -595,6 +602,7 @@
       if (activeTab === "archive") loadArchiveTab();
       if (activeTab === "sent") loadSent();
       if (activeTab === "starcool") loadStarcool();
+      if (activeTab === "equipos") loadEquipos();
       if (activeTab === "status") loadSeguimiento();
       if (activeTab === "cmd") loadComandos();
       if (activeTab === "reglas") loadReglas();
@@ -1398,6 +1406,7 @@
     if (activeTab === "archive") await loadArchiveTab();
     if (activeTab === "sent") await loadSent();
     if (activeTab === "starcool") await loadStarcool();
+    if (activeTab === "equipos") await loadEquipos();
     if (activeTab === "status") await loadSeguimiento();
     if (activeTab === "cmd") await loadComandos();
     if (activeTab === "reglas") await loadReglas();
@@ -2672,10 +2681,97 @@
 
   rgBind();
 
+  let equiposCache = { items: [] };
+
+  function csvCell(value) {
+    const text = String(value ?? "");
+    return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  }
+
+  function linksText(row) {
+    return (row.links || [])
+      .map((link) => `${link.ip || ""}:${link.port || ""}${link.live ? "" : " (fuera)"}`)
+      .join(" | ");
+  }
+
+  function downloadEquipos(kind) {
+    const items = (equiposCache.items || []).filter((row) => (kind === "live" ? row.live : row.silent_2h));
+    const lines = ["imei,en_linea,conexiones_vivas,ip_puertos,ultima_informacion,ultimo_post,estado_post,error"];
+    for (const row of items) {
+      lines.push(
+        [
+          row.imei,
+          row.live ? "si" : "no",
+          row.live_connections,
+          linksText(row),
+          row.last_info_at || "",
+          row.last_api_at || "",
+          row.last_api_status || "",
+          row.last_api_error || "",
+        ].map(csvCell).join(",")
+      );
+    }
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = kind === "live" ? "imei-conectados.csv" : "imei-sin-datos-2h.csv";
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+
+  function renderEquipos(data) {
+    equiposCache = data || { items: [] };
+    const items = equiposCache.items || [];
+    if (els.equiposCount) els.equiposCount.textContent = String(data.connected || 0);
+    if (els.emptyEquipos) els.emptyEquipos.classList.toggle("show", items.length === 0);
+    if (els.equiposMeta) {
+      els.equiposMeta.textContent =
+        `conectados ${data.connected || 0} · sockets ${data.live_sockets || 0}` +
+        ` · sin datos +2 h ${data.silent_2h || 0} · conocidos ${data.known || 0}` +
+        ` · ${data.since || ""}`;
+    }
+    if (els.equiposStats) {
+      const stats = data.stats || [];
+      els.equiposStats.innerHTML = stats.length
+        ? `<p class="hint">Conteo cada 5 min, desde ahora: ${stats.slice(-8).map((row) => `${formatTs(row.ts)} ${row.connected}`).join(" · ")}</p>`
+        : "";
+    }
+    if (!els.equiposBody) return;
+    els.equiposBody.innerHTML = "";
+    for (const row of items) {
+      const tr = document.createElement("tr");
+      const post = row.last_api_status === "ok"
+        ? "POST OK"
+        : (row.last_api_error || row.last_api_status || "—");
+      tr.innerHTML =
+        `<td class="mono">${esc(row.imei || "—")}</td>` +
+        `<td>${row.live ? "en línea" : "fuera"}</td>` +
+        `<td class="mono">${esc(row.live_connections)} / ${esc((row.links || []).length)}</td>` +
+        `<td class="mono">${esc(linksText(row) || "—")}</td>` +
+        `<td class="mono">${esc(row.last_info_at ? formatTs(row.last_info_at) : "sin dato")}</td>` +
+        `<td>${esc(post)}${row.silent_2h ? " · +2 h" : ""}</td>`;
+      els.equiposBody.appendChild(tr);
+    }
+  }
+
+  async function loadEquipos() {
+    try {
+      const r = await fetch(`${API}/api/imei/roster`);
+      renderEquipos(await r.json());
+    } catch (e) {
+      if (els.equiposMeta) els.equiposMeta.textContent = String(e);
+    }
+  }
+
+  document.getElementById("btnEquiposRefresh")?.addEventListener("click", loadEquipos);
+  document.getElementById("btnEquiposLive")?.addEventListener("click", () => downloadEquipos("live"));
+  document.getElementById("btnEquiposSilent")?.addEventListener("click", () => downloadEquipos("silent"));
+
   setInterval(refreshHomoQueue, 2000);
   setInterval(() => {
     if (activeTab === "sent") loadSent();
     if (activeTab === "starcool") loadStarcool();
+    if (activeTab === "equipos") loadEquipos();
   }, 4000);
 
   els.btnSweep.addEventListener("click", async () => {

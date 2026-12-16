@@ -76,7 +76,7 @@ def env_dedup_s() -> int:
 
 def env_concurrency() -> int:
     try:
-        return max(1, min(int(os.getenv("STARCOOL_POLL_CONCURRENCY", "5")), 32))
+        return max(1, min(int(os.getenv("STARCOOL_POLL_CONCURRENCY", "20")), 32))
     except ValueError:
         return 5
 

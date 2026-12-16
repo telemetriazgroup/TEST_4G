@@ -31,6 +31,7 @@ import decode_rs
 import decode_tk
 import homologate as homo
 import reglas as regl
+import imei_roster as roster
 import starcool as stc
 
 MONGO_URL = os.getenv("MONGO_URL", "mongodb://mongo:27017")
@@ -336,6 +337,8 @@ async def startup() -> None:
     asyncio.create_task(_seguimiento_worker())
     asyncio.create_task(_backfill_seguimiento())
     asyncio.create_task(_comandos_janitor())
+    await roster.ensure_indexes(db)
+    asyncio.create_task(roster.snapshot_loop(db, _now))
     asyncio.create_task(_starcool_poll_worker())
 
 
@@ -360,6 +363,7 @@ async def disconnect_all():
         {"is_active": True},
         {"$set": {"is_active": False, "ended_at": now, "last_seen": now}},
     )
+    await roster.mark_all_offline(db, now)
     await broadcast({"type": "disconnect_all"})
     return {"ok": True, "modified": result.modified_count}
 
@@ -419,6 +423,7 @@ async def internal_disconnect(body: dict):
         {"$set": {"is_connected": False, "disconnected_at": now}},
     )
     await close_session_by_addr(addr)
+    await roster.mark_offline(db, addr, now)
     await broadcast({"type": "disconnect", "addr": addr, "ip": body.get("ip")})
     return {"ok": True}
 
@@ -1327,6 +1332,7 @@ _starcool_state: dict[str, Any] = {
 }
 _starcool_last_lock = asyncio.Lock()
 _starcool_last_cache: tuple[float, list[dict[str, Any]]] | None = None
+_starcool_post_sem = asyncio.Semaphore(8)
 
 
 def _starcool_on_rx(doc: dict[str, Any]) -> None:
@@ -1363,6 +1369,11 @@ async def _bridge_send_hex(addr: str | None, ip: str | None, hex_msg: str) -> di
 
 
 async def _starcool_post(payload: dict[str, Any]) -> tuple[int | None, str | None, str | None]:
+    async with _starcool_post_sem:
+        return await _starcool_post_one(payload)
+
+
+async def _starcool_post_one(payload: dict[str, Any]) -> tuple[int | None, str | None, str | None]:
     url = stc.env_url()
     last_err = None
     body = None
@@ -1399,6 +1410,18 @@ async def _starcool_recent_duplicate(payload_hash: str) -> bool:
 async def _starcool_record(doc: dict[str, Any]) -> dict[str, Any]:
     stored = dict(doc)
     await db.starcool_envios.insert_one(stored)
+    if stored.get("i"):
+        await roster.note(
+            db,
+            imei=stored.get("i"),
+            addr=stored.get("addr"),
+            ip=stored.get("ip"),
+            when=stored.get("ts") or _now(),
+            info=bool(stored.get("d02")),
+            api_status=stored.get("status"),
+            api_error=stored.get("error"),
+            http_status=stored.get("http_status"),
+        )
     out = _jsonable(stored)
     await broadcast({"type": "starcool", "envio": out})
     return out
@@ -1651,6 +1674,13 @@ async def homologate_status(limit: int = 20):
         "recent": logs,
         "queue": _queue_snapshot(),
     }
+
+
+@app.get("/api/imei/roster")
+async def imei_roster_report():
+    data = await roster.report(db, _now())
+    data["profile"] = "starcool"
+    return data
 
 
 @app.get("/api/starcool/status")

@@ -124,6 +124,10 @@
       Enviadas
       <small>vivo + histórico · POST</small>
     </button>
+    <button type="button" class="tab" data-tab="equipos" role="tab" aria-selected="false">
+      Equipos
+      <small>IMEI · IP · silencio 2 h</small>
+    </button>
     <button type="button" class="tab" data-tab="status" role="tab" aria-selected="false">
       Seguimiento
       <small>decodificado · por fecha</small>
@@ -146,11 +150,11 @@
       </div>
       <form id="pollGeneral" class="poll-general">
         <label>Consulta JSON
-          <input id="pollMinutes" type="number" min="1" max="60" step="1" value="1" aria-label="Minutos para todos" />
+          <input id="pollMinutes" type="number" min="2" max="10" step="1" value="2" aria-label="Minutos para todos" />
           min
         </label>
         <button type="submit" class="btn ghost">Todos</button>
-        <p id="pollHint" class="meta">Cada equipo usa este lapso, salvo el que tenga minutos propios.</p>
+        <p id="pollHint" class="meta">De 2 a 10 min. La primera vez que una IP y puerto entrega el IMEI se espera 3 min antes de consultar.</p>
       </form>
       <ul id="deviceList" class="device-list"></ul>
       <p id="emptyDevices" class="empty">Ningún equipo conectado</p>
@@ -309,6 +313,8 @@
         </div>
         <button type="button" id="btnRefreshSent" class="btn primary">Actualizar</button>
       </div>
+      <p id="tkBoardMeta" class="hint">Cada conexión muestra su IMEI y el último POST a la API.</p>
+      <div id="tkUnits" class="saasa-units"></div>
       <div id="sentWrap" class="hours-wrap">
         <table class="capture-table" id="sentTable">
           <thead>
@@ -327,6 +333,35 @@
       </div>
       <p id="emptySent" class="empty show">Aún no hay envíos. Las tramas en vivo y las encoladas del histórico aparecen aquí cuando se POST-ean.</p>
       <p id="sentMeta" class="hint">—</p>
+    </section>
+
+    <!-- EQUIPOS -->
+    <section class="panel monitor tab-panel" id="panelEquipos">
+      <div class="panel-head">
+        <h2>Equipos por IMEI</h2>
+        <span id="equiposCount" class="badge">0</span>
+        <button type="button" id="btnEquiposRefresh" class="btn ghost">Actualizar</button>
+        <button type="button" id="btnEquiposLive" class="btn primary">Descargar conectados</button>
+        <button type="button" id="btnEquiposSilent" class="btn ghost">Descargar sin datos +2 h</button>
+      </div>
+      <p id="equiposMeta" class="hint">La cuenta empieza con esta versión. Cada IMEI guarda las IP y puertos por los que se conectó.</p>
+      <div id="equiposStats" class="hours-wrap"></div>
+      <div id="equiposWrap" class="hours-wrap">
+        <table class="capture-table">
+          <thead>
+            <tr>
+              <th>IMEI</th>
+              <th>Ahora</th>
+              <th>Conexiones</th>
+              <th>IP:puerto</th>
+              <th>Última información</th>
+              <th>Último POST</th>
+            </tr>
+          </thead>
+          <tbody id="equiposBody"></tbody>
+        </table>
+      </div>
+      <p id="emptyEquipos" class="empty show">Todavía no hay IMEI registrados. Aparecen cuando un equipo contesta el ciclo.</p>
     </section>
 
     <!-- SEGUIMIENTO -->

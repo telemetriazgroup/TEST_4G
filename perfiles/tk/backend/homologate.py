@@ -33,13 +33,30 @@ TK_URL_DEFAULT = "http://161.132.53.51:9050/TermoKing/"
 TK_CMD_D02 = "1B0204000082A71000CAE91B04"
 TK_CMD_D03 = "1B0204000082A71001DAC81B04"
 TK_GAP_S = 5.0
-TK_PERIOD_S = 60.0
-POLL_MINUTES_MIN = 1
-POLL_MINUTES_MAX = 60
+TK_PERIOD_S = 120.0
+TK_FIRST_WAIT_S = 180.0
+POLL_MINUTES_MIN = 2
+POLL_MINUTES_MAX = 10
+
+
+def first_wait_left(seen_at: datetime | None, now: datetime, spread_s: float = 0) -> float:
+    """Segundos que faltan para la primera consulta de esta conexión.
+
+    Sin IMEI todavía, devuelve 1 para seguir esperando sin consultar.
+    Con IMEI, el mínimo es TK_FIRST_WAIT_S; spread_s reparte el arranque.
+    """
+    if seen_at is None:
+        return 1.0
+    if seen_at.tzinfo is None:
+        seen_at = seen_at.replace(tzinfo=timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    need = TK_FIRST_WAIT_S + max(0.0, spread_s)
+    return max(0.0, need - (now - seen_at).total_seconds())
 
 
 def parse_poll_minutes(value: Any) -> int:
-    """Minutos entre las dos consultas que arman el JSON. De 1 a 60."""
+    """Minutos entre consultas. De 2 a 10."""
     try:
         minutes = int(value)
     except (TypeError, ValueError):
@@ -318,21 +335,29 @@ def tk_reply_opcode(payload: str | None) -> str | None:
 
 
 def parse_tk_rx(hex_str: str | None) -> dict[str, Any] | None:
-    """IMEI en ASCII-hex, separador ffffffff, y el bloque de respuesta del controlador."""
+    """IMEI en ASCII-hex y la trama que empieza en 1b02.
+
+    El módem puede separar el IMEI con ffffffff o pegar la trama justo
+    después. Un ffffffff que va dentro de la trama no es el separador.
+    """
     blob = re.sub(r"[^0-9a-fA-F]", "", str(hex_str or "")).lower()
     if not blob:
         return None
+    start = blob.find("1b02")
+    if start < 0:
+        imei = _ascii_digits(blob)
+        if imei:
+            return {"imei": imei, "payload": "", "opcode": None}
+        return None
+    head = blob[:start]
     marker = "ffffffff"
-    idx = blob.find(marker)
-    if idx >= 0 and idx % 2 == 0:
-        imei = _ascii_digits(blob[:idx])
-        payload = blob[idx + len(marker) :]
-        opcode = tk_reply_opcode(payload)
-        if imei or payload:
-            return {"imei": imei, "payload": payload, "opcode": opcode}
-    imei = _ascii_digits(blob)
-    if imei:
-        return {"imei": imei, "payload": "", "opcode": None}
+    if head.endswith(marker):
+        head = head[: -len(marker)]
+    imei = _ascii_digits(head)
+    payload = blob[start:]
+    opcode = tk_reply_opcode(payload)
+    if imei or payload:
+        return {"imei": imei, "payload": payload, "opcode": opcode}
     return None
 
 
