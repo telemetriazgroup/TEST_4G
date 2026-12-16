@@ -40,7 +40,7 @@ PUERTOS = [
     {"slug": "starcool", "tcp": 9914, "serial": 8093, "backend": 9085, "bridge": 8085, "ztrack": 8448, "db": "test_4g_9914", "viejo": "test_4g_starcool-mongo-1"},
     {"slug": "tk", "tcp": 9915, "serial": 8094, "backend": 9086, "bridge": 8086, "ztrack": 8449, "db": "test_4g_9915", "viejo": "test_4g_tk-mongo-1"},
     {"slug": "gasificado", "tcp": 9916, "serial": 19600, "backend": 19700, "bridge": 19800, "ztrack": 8450, "db": "test_4g_9916", "viejo": "test_4g_gasificado-mongo-1"},
-    {"slug": "madurador", "tcp": 9917, "serial": 19602, "backend": 19702, "bridge": 19802, "ztrack": 8451, "db": "test_4g_9917", "viejo": "test_4g_madurador_miami-mongo-1"},
+    {"slug": "madurador_miami_30_10_2026", "tcp": 9917, "serial": 19602, "backend": 19702, "bridge": 19802, "ztrack": 8451, "db": "test_4g_9917", "viejo": "test_4g_madurador_miami-mongo-1"},
     {"slug": "usa_9921", "tcp": 9921, "serial": 8100, "backend": 9092, "bridge": 8092, "ztrack": 8455, "db": "test_4g_9921", "viejo": "test_4g_usa_9921-mongo-1"},
 ]
 POR_TCP = {row["tcp"]: row for row in PUERTOS}
