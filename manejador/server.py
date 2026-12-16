@@ -328,7 +328,121 @@ def estado() -> dict:
     return {"mongo_nuevo": MONGO_NUEVO in vivos, "puertos": rows}
 
 
-def copiar(tcp: int) -> dict:
+def _mongosh_json(container: str, script: str, timeout: int = 180) -> dict:
+    code, out, err = run(
+        ["docker", "exec", container, "mongosh", "--quiet", "--eval", script],
+        timeout=timeout,
+    )
+    if code != 0:
+        raise RuntimeError(err.strip() or out.strip() or "mongosh falló")
+    line = [ln for ln in out.splitlines() if ln.startswith("{")]
+    if not line:
+        raise RuntimeError(out.strip() or err.strip() or "sin respuesta de mongosh")
+    return json.loads(line[-1])
+
+
+def medida(container: str, db: str) -> dict:
+    """Tamaño y documentos de cada colección, antes de copiar."""
+    if not re.fullmatch(r"test_4g(_[0-9]+)?", db):
+        raise ValueError("base no válida")
+    script = f"""
+const d = db.getSiblingDB({json.dumps(db)});
+const cols = d.getCollectionNames().filter(n => !n.startsWith("system."));
+const out = [];
+let documentos = 0, bytes = 0;
+cols.forEach(n => {{
+  let count = 0, size = 0;
+  try {{
+    const s = d.getCollection(n).stats();
+    count = s.count || 0;
+    size = s.size || 0;
+  }} catch (e) {{}}
+  documentos += count;
+  bytes += size;
+  out.push({{nombre: n, documentos: count, bytes: size, copiados: 0, estado: "pendiente"}});
+}});
+print(JSON.stringify({{colecciones: out, documentos: documentos, bytes: bytes}}));
+"""
+    data = _mongosh_json(container, script)
+    data["colecciones"] = [
+        col for col in data.get("colecciones", [])
+        if re.fullmatch(r"[A-Za-z0-9_-]+", str(col.get("nombre") or ""))
+    ]
+    data["documentos"] = sum(col["documentos"] for col in data["colecciones"])
+    data["bytes"] = sum(col["bytes"] for col in data["colecciones"])
+    return data
+
+
+def counts_rapido(container: str, db: str, nombres: list[str]) -> dict[str, int]:
+    limpios = [n for n in nombres if re.fullmatch(r"[A-Za-z0-9_-]+", n)]
+    if not limpios:
+        return {}
+    script = f"""
+const d = db.getSiblingDB({json.dumps(db)});
+const cols = {json.dumps(limpios)};
+const out = {{}};
+cols.forEach(c => {{
+  try {{ out[c] = d.getCollection(c).estimatedDocumentCount(); }}
+  catch (e) {{ out[c] = 0; }}
+}});
+print(JSON.stringify(out));
+"""
+    try:
+        data = _mongosh_json(container, script, timeout=60)
+    except Exception:
+        return {}
+    return {name: int(data.get(name) or 0) for name in limpios}
+
+
+def _bytes_en(container: str, path: str) -> int:
+    code, out, _err = run(["docker", "exec", container, "stat", "-c", "%s", path], timeout=20)
+    if code != 0:
+        return 0
+    try:
+        return int(out.strip())
+    except ValueError:
+        return 0
+
+
+def _poner(job: dict | None, **kwargs) -> None:
+    if job is None:
+        return
+    with JOBS_LOCK:
+        job.update(kwargs)
+
+
+def _avance(med: dict, *, copiados: int = 0, bytes_hechos: int = 0, porcentaje: int = 0, fase: str = "") -> dict:
+    total = int(med.get("documentos") or 0)
+    hechos = min(copiados, total) if total else copiados
+    cols = []
+    for col in med.get("colecciones") or []:
+        cols.append({
+            "nombre": col["nombre"],
+            "documentos": col["documentos"],
+            "bytes": col["bytes"],
+            "copiados": col.get("copiados") or 0,
+            "estado": col.get("estado") or "pendiente",
+        })
+    return {
+        "fase": fase,
+        "documentos": total,
+        "bytes": int(med.get("bytes") or 0),
+        "copiados": hechos,
+        "bytes_hechos": bytes_hechos,
+        "faltan": max(0, total - hechos),
+        "porcentaje": max(0, min(100, int(porcentaje))),
+        "colecciones": cols,
+    }
+
+
+def _esperar_proceso(proc: subprocess.Popen, pulso) -> int:
+    while proc.poll() is None:
+        pulso()
+        time.sleep(2)
+    return proc.returncode or 0
+
+
+def copiar(tcp: int, job: dict | None = None) -> dict:
     row = fila(tcp)
     viejo = row.get("viejo")
     if not viejo:
@@ -343,24 +457,72 @@ def copiar(tcp: int) -> dict:
         raise RuntimeError(
             f"la base {row['db']} ya tiene {antes['messages']} tramas; no se pisa"
         )
+    _poner(job, fase="midiendo", avance=_avance({}, fase="midiendo"))
+    med = medida(viejo, row["db"])
+    nombres = [col["nombre"] for col in med["colecciones"]]
+    _poner(job, fase="medido", avance=_avance(med, fase="medido"))
     archive = f"/tmp/{row['db']}.archive"
-    code, _out, err = run(
-        ["docker", "exec", viejo, "mongodump", "--db", row["db"], "--archive=" + archive]
-    )
+    err_path = Path("/tmp") / f"{row['db']}.dump.err"
+    with err_path.open("w") as err_file:
+        proc = subprocess.Popen(
+            ["docker", "exec", viejo, "mongodump", "--db", row["db"], "--archive=" + archive],
+            cwd=str(PROYECTO),
+            stdout=subprocess.DEVNULL,
+            stderr=err_file,
+        )
+
+        def pulso_dump() -> None:
+            got = _bytes_en(viejo, archive)
+            total = med["bytes"] or 1
+            pct = 5 + int(55 * min(got, total) / total)
+            _poner(job, fase="volcando", avance=_avance(med, bytes_hechos=got, porcentaje=min(60, pct), fase="volcando"))
+
+        code = _esperar_proceso(proc, pulso_dump)
     if code != 0:
-        raise RuntimeError(err.strip() or "mongodump falló")
+        detalle = err_path.read_text()[-500:] if err_path.exists() else ""
+        raise RuntimeError(detalle.strip() or "mongodump falló")
+    volcado = _bytes_en(viejo, archive)
+    _poner(job, fase="pasando el archivo", avance=_avance(med, bytes_hechos=volcado, porcentaje=65, fase="pasando el archivo"))
     local = Path("/tmp") / f"{row['db']}.archive"
-    code, _out, err = run(["docker", "cp", f"{viejo}:{archive}", str(local)])
+    code, _out, err = run(["docker", "cp", f"{viejo}:{archive}", str(local)], timeout=1800)
     if code != 0:
         raise RuntimeError(err.strip() or "docker cp origen falló")
-    code, _out, err = run(["docker", "cp", str(local), f"{MONGO_NUEVO}:{archive}"])
+    code, _out, err = run(["docker", "cp", str(local), f"{MONGO_NUEVO}:{archive}"], timeout=1800)
     if code != 0:
         raise RuntimeError(err.strip() or "docker cp destino falló")
-    code, _out, err = run(
-        ["docker", "exec", MONGO_NUEVO, "mongorestore", "--archive=" + archive]
-    )
+    err_restore = Path("/tmp") / f"{row['db']}.restore.err"
+    with err_restore.open("w") as err_file:
+        proc = subprocess.Popen(
+            ["docker", "exec", MONGO_NUEVO, "mongorestore", "--archive=" + archive],
+            cwd=str(PROYECTO),
+            stdout=subprocess.DEVNULL,
+            stderr=err_file,
+        )
+
+        def pulso_restore() -> None:
+            ahora = counts_rapido(MONGO_NUEVO, row["db"], nombres)
+            copiados = 0
+            for col in med["colecciones"]:
+                hecho = min(int(ahora.get(col["nombre"]) or 0), int(col["documentos"]))
+                col["copiados"] = hecho
+                col["estado"] = "lista" if col["documentos"] and hecho >= col["documentos"] else "restaurando"
+                copiados += hecho
+            total = med["documentos"] or 1
+            pct = 70 + int(29 * min(copiados, total) / total)
+            _poner(
+                job,
+                fase="restaurando",
+                avance=_avance(med, copiados=copiados, bytes_hechos=volcado, porcentaje=min(99, pct), fase="restaurando"),
+            )
+
+        code = _esperar_proceso(proc, pulso_restore)
     if code != 0:
-        raise RuntimeError(err.strip() or "mongorestore falló")
+        detalle = err_restore.read_text()[-500:] if err_restore.exists() else ""
+        raise RuntimeError(detalle.strip() or "mongorestore falló")
+    for col in med["colecciones"]:
+        col["copiados"] = col["documentos"]
+        col["estado"] = "lista"
+    _poner(job, fase="comprobando", avance=_avance(med, copiados=med["documentos"], bytes_hechos=volcado, porcentaje=100, fase="comprobando"))
     return comparar(tcp)
 
 
@@ -544,10 +706,28 @@ def historial() -> dict:
     return {"historial": list(reversed(rows[-40:]))}
 
 
+def foto_job(job: dict) -> dict:
+    with JOBS_LOCK:
+        return json.loads(json.dumps(job, default=str))
+
+
+def tarea_activa() -> dict | None:
+    with JOBS_LOCK:
+        for job in JOBS.values():
+            if job.get("estado") == "corriendo":
+                return json.loads(json.dumps(job, default=str))
+    return None
+
+
 def lanzar(usuario: str, accion: str, tcp: int, fn) -> dict:
     with JOBS_LOCK:
-        if any(job.get("estado") == "corriendo" for job in JOBS.values()):
-            raise RuntimeError("hay una intervención en curso")
+        for job in JOBS.values():
+            if job.get("estado") == "corriendo":
+                if job.get("accion") == accion and job.get("tcp") == tcp:
+                    return json.loads(json.dumps(job, default=str))
+                raise RuntimeError(
+                    f"ya corre {job.get('accion')} TCP {job.get('tcp')}: {job.get('fase') or 'en curso'}"
+                )
         job_id = secrets.token_hex(8)
         job = {
             "id": job_id,
@@ -555,6 +735,8 @@ def lanzar(usuario: str, accion: str, tcp: int, fn) -> dict:
             "tcp": tcp,
             "usuario": usuario,
             "estado": "corriendo",
+            "fase": "en cola",
+            "avance": _avance({}, fase="en cola"),
             "ts": time.strftime("%H:%M:%S"),
         }
         JOBS[job_id] = job
@@ -565,17 +747,15 @@ def lanzar(usuario: str, accion: str, tcp: int, fn) -> dict:
     def work() -> None:
         with LOCK:
             try:
-                result = fn()
-                job["estado"] = "listo"
-                job["resultado"] = result
+                result = fn(job)
+                _poner(job, estado="listo", fase="listo", resultado=result)
                 anotar(usuario, accion, tcp, True, json.dumps(result, default=str)[:400])
             except Exception as exc:
-                job["estado"] = "error"
-                job["error"] = str(exc)
+                _poner(job, estado="error", fase="error", error=str(exc))
                 anotar(usuario, accion, tcp, False, str(exc))
 
     threading.Thread(target=work, daemon=True).start()
-    return {"id": job_id, "estado": "corriendo", "accion": accion, "tcp": tcp}
+    return foto_job(job)
 
 
 def usados() -> dict[str, set[int]]:
@@ -717,6 +897,10 @@ PAGE = """<!DOCTYPE html>
     .detalle { background: #eef4f8; font-size: 0.82rem; }
     .mono { font-family: ui-monospace, monospace; }
     #msg { min-height: 1.2rem; font-family: ui-monospace, monospace; font-size: 0.82rem; }
+    #avance { max-width: 46rem; background: #fff; border: 1px solid #c5d0dc; padding: 0.6rem 0.8rem; margin: 0.4rem 0 0.8rem; }
+    #avance[hidden] { display: none; }
+    .barra { height: 12px; background: #d5dee8; border-radius: 6px; overflow: hidden; margin: 0.35rem 0; }
+    .barra > div { height: 100%; width: 0; background: #0d7a6f; }
     form { display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; margin: 0.6rem 0; }
     input, select { padding: 0.3rem 0.4rem; }
     #app[hidden], #login[hidden], #admins[hidden] { display: none; }
@@ -737,6 +921,11 @@ PAGE = """<!DOCTYPE html>
   <p id="who"></p>
   <p>Cada TCP se copia, se comprueba y se enciende o se apaga desde aquí. Desactivar apaga solo los cuatro servicios de ese puerto en este proyecto.</p>
   <p id="msg"></p>
+  <div id="avance" hidden>
+    <div id="avanceTexto"></div>
+    <div class="barra"><div id="avanceRelleno"></div></div>
+    <div id="avanceCols" class="mono"></div>
+  </div>
   <table>
     <thead>
       <tr><th>Perfil</th><th>TCP</th><th>Serial</th><th>Base</th><th>Estado</th><th>Quién publica el TCP</th><th></th></tr>
@@ -844,27 +1033,70 @@ PAGE = """<!DOCTYPE html>
         body.appendChild(tr);
       }
     }
-    async function intervenir(accion, row, confirmar) {
-      const texto = accion + " TCP " + row.tcp + " en este proyecto";
-      if (confirmar && !confirm(texto + "?")) return;
+    function fmtBytes(n) {
+      n = Number(n) || 0;
+      if (n < 1024) return n + " B";
+      if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
+      if (n < 1073741824) return (n / 1048576).toFixed(1) + " MB";
+      return (n / 1073741824).toFixed(2) + " GB";
+    }
+    function pintarAvance(j) {
+      const box = document.getElementById("avance");
+      const a = j.avance || {};
+      const pct = Number(a.porcentaje) || 0;
+      box.hidden = false;
+      document.getElementById("avanceRelleno").style.width = pct + "%";
+      const fase = j.fase || j.estado || "";
+      document.getElementById("avanceTexto").textContent =
+        j.accion + " TCP " + j.tcp + " · " + fase + " · " + pct + "% · " +
+        (a.copiados || 0) + " / " + (a.documentos || 0) + " documentos · faltan " + (a.faltan == null ? "—" : a.faltan) +
+        " · " + fmtBytes(a.bytes_hechos) + " / " + fmtBytes(a.bytes);
+      const cols = document.getElementById("avanceCols");
+      cols.innerHTML = "";
+      for (const col of a.colecciones || []) {
+        const line = document.createElement("div");
+        line.textContent = col.nombre + ": " + (col.copiados || 0) + " / " + (col.documentos || 0) + " · " + fmtBytes(col.bytes) + " · " + (col.estado || "");
+        cols.appendChild(line);
+      }
+      msg.textContent = j.accion + " TCP " + j.tcp + ": " + fase + " " + pct + "%";
+    }
+    async function seguir(job) {
       ocupado = true;
       try {
-        const job = await api("/api/puertos/" + row.tcp + "/" + accion, "POST");
+        let actual = job;
         for (;;) {
-          const j = await api("/api/tareas/" + job.id);
-          msg.textContent = j.accion + " TCP " + j.tcp + ": " + j.estado;
-          if (j.estado === "error") throw new Error(j.error);
-          if (j.estado === "listo") break;
-          await new Promise((r) => setTimeout(r, 1000));
+          actual = await api("/api/tareas/" + actual.id);
+          pintarAvance(actual);
+          if (actual.estado === "error") throw new Error(actual.error || "falló");
+          if (actual.estado === "listo") break;
+          await new Promise((r) => setTimeout(r, 2000));
         }
-        abierto = row.tcp;
-        msg.textContent = accion + " TCP " + row.tcp + " listo";
+        abierto = actual.tcp;
+        msg.textContent = actual.accion + " TCP " + actual.tcp + " listo";
         await refrescar();
-        paintDetalle(await api("/api/puertos/" + row.tcp + "/comprobar"));
+        paintDetalle(await api("/api/puertos/" + actual.tcp + "/comprobar"));
       } catch (err) {
         msg.textContent = err.message;
       } finally {
         ocupado = false;
+      }
+    }
+    async function intervenir(accion, row, confirmar) {
+      if (ocupado) {
+        msg.textContent = "Ya hay un proceso en curso. No se lanza otro.";
+        return;
+      }
+      const texto = accion + " TCP " + row.tcp + " en este proyecto";
+      if (confirmar && !confirm(texto + "? Si ya hay una copia de este puerto, se retoma y no empieza otra.")) return;
+      try {
+        const job = await api("/api/puertos/" + row.tcp + "/" + accion, "POST");
+        await seguir(job);
+      } catch (err) {
+        msg.textContent = err.message;
+        try {
+          const activa = await api("/api/tareas/activa");
+          if (activa && activa.id && activa.estado === "corriendo") await seguir(activa);
+        } catch (e) { /* sigue el mensaje de error */ }
       }
     }
     function showLogin(text) {
@@ -908,6 +1140,8 @@ PAGE = """<!DOCTYPE html>
         document.getElementById("who").textContent = yo.usuario + " · " + yo.rol;
         await refrescar();
         await loadUsers();
+        const activa = await api("/api/tareas/activa");
+        if (activa && activa.id && activa.estado === "corriendo") seguir(activa);
       } catch (err) {
         showLogin(err.message === "entra primero" ? "" : err.message);
       }
@@ -948,7 +1182,7 @@ PAGE = """<!DOCTYPE html>
         });
       }
       const callado = path === "/api/yo" || path === "/api/usuarios" || path === "/api/estado" || path === "/api/historial" || path.startsWith("/api/tareas/") || (path.indexOf("/comprobar") !== -1 && path.indexOf("registrar=1") === -1);
-      if (!callado) msg.textContent = path + " …";
+      if (!callado) msg.textContent = path.indexOf("/copiar") !== -1 ? "Iniciando copia…" : path + " …";
       const r = await fetch(path, opts);
       const data = await r.json();
       if (!r.ok) throw new Error(data.error || r.statusText);
@@ -1041,13 +1275,18 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/historial":
                 self.send_json(historial())
                 return
+            if path == "/api/tareas/activa":
+                self.send_json(tarea_activa() or {"estado": "ninguna"})
+                return
             match = re.fullmatch(r"/api/tareas/([0-9a-f]{16})", path)
             if match:
-                job = JOBS.get(match.group(1))
-                if not job:
+                with JOBS_LOCK:
+                    job = JOBS.get(match.group(1))
+                    payload = json.loads(json.dumps(job, default=str)) if job else None
+                if not payload:
                     self.send_json({"error": "no existe"}, 404)
                     return
-                self.send_json(job)
+                self.send_json(payload)
                 return
             match = re.fullmatch(r"/api/puertos/(\d+)/comprobar", path)
             if match:
@@ -1098,8 +1337,8 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 self.send_json(alternar_usuario(match.group(1)))
                 return
-            with LOCK:
-                if path == "/api/nuevo":
+            if path == "/api/nuevo":
+                with LOCK:
                     creado = crear()
                     anotar(quien["usuario"], "nuevo", creado.get("tcp"), True, json.dumps(creado, default=str)[:400])
                     self.send_json(creado)
@@ -1110,8 +1349,15 @@ class Handler(BaseHTTPRequestHandler):
                 return
             tcp = int(match.group(1))
             accion = match.group(2)
-            fn = {"copiar": copiar, "activar": activar, "desactivar": desactivar}[accion]
-            self.send_json(lanzar(quien["usuario"], accion, tcp, lambda fn=fn, tcp=tcp: fn(tcp)))
+
+            def _tarea(job, tcp=tcp, accion=accion):
+                if accion == "copiar":
+                    return copiar(tcp, job)
+                if accion == "activar":
+                    return activar(tcp)
+                return desactivar(tcp)
+
+            self.send_json(lanzar(quien["usuario"], accion, tcp, _tarea))
         except Exception as exc:
             self.send_json({"error": str(exc)}, 400)
 
