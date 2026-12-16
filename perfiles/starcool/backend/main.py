@@ -1325,6 +1325,8 @@ _starcool_state: dict[str, Any] = {
     "last_sessions": 0,
     "last_counts": {},
 }
+_starcool_last_lock = asyncio.Lock()
+_starcool_last_cache: tuple[float, list[dict[str, Any]]] | None = None
 
 
 def _starcool_on_rx(doc: dict[str, Any]) -> None:
@@ -1560,16 +1562,51 @@ async def _starcool_poll_worker() -> None:
 
 
 async def _starcool_last_by_imei(limit: int = 40) -> list[dict[str, Any]]:
-    pipeline = [
-        {"$sort": {"ts": -1}},
-        {"$match": {"i": {"$type": "string", "$ne": ""}}},
-        {"$group": {"_id": "$i", "doc": {"$first": "$$ROOT"}}},
-        {"$replaceRoot": {"newRoot": "$doc"}},
-        {"$project": {"_id": 0}},
-        {"$sort": {"ts": -1}},
-        {"$limit": limit},
-    ]
-    return await db.starcool_envios.aggregate(pipeline).to_list(limit)
+    """Último envío de cada equipo entre los más recientes.
+
+    Ordenar y agrupar toda la colección lee millones de documentos.
+    Con el índice de ts basta leer una ventana fija y quedarse con el
+    primero de cada i.
+    """
+    global _starcool_last_cache
+    limit = max(1, min(limit, 100))
+    now = time.monotonic()
+    if _starcool_last_cache and now - _starcool_last_cache[0] < 4:
+        return _starcool_last_cache[1][:limit]
+    async with _starcool_last_lock:
+        now = time.monotonic()
+        if _starcool_last_cache and now - _starcool_last_cache[0] < 4:
+            return _starcool_last_cache[1][:limit]
+        fields = {
+            "_id": 0,
+            "i": 1,
+            "status": 1,
+            "ts": 1,
+            "addr": 1,
+            "ip": 1,
+            "http_status": 1,
+            "error": 1,
+        }
+        query = db.starcool_envios.find({}, fields).sort("ts", -1).limit(2000)
+        try:
+            rows = await query.hint([("ts", -1)]).to_list(2000)
+        except Exception:
+            log.exception("starcool último por equipo sin índice ts; reintento")
+            rows = await (
+                db.starcool_envios.find({}, fields).sort("ts", -1).limit(2000).to_list(2000)
+            )
+        out: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for row in rows:
+            ident = row.get("i")
+            if not isinstance(ident, str) or not ident or ident in seen:
+                continue
+            seen.add(ident)
+            out.append(row)
+            if len(out) >= limit:
+                break
+        _starcool_last_cache = (time.monotonic(), out)
+        return out
 
 
 # ---------------------------------------------------------------------------
@@ -1618,9 +1655,7 @@ async def homologate_status(limit: int = 20):
 
 @app.get("/api/starcool/status")
 async def starcool_status():
-    pipeline = [{"$group": {"_id": "$status", "n": {"$sum": 1}}}]
-    grouped = await db.starcool_envios.aggregate(pipeline).to_list(20)
-    counts = {row["_id"] or "unknown": row["n"] for row in grouped}
+    counts = dict(_starcool_state.get("last_counts") or {})
     last_by_imei = await _starcool_last_by_imei()
     live = await _starcool_live_devices()
     return {
@@ -1664,7 +1699,13 @@ async def starcool_envios(
     limit = max(1, min(limit, 1000))
     cursor = db.starcool_envios.find(q, {"_id": 0}).sort("ts", -1).limit(limit)
     items = await cursor.to_list(limit)
-    total = await db.starcool_envios.count_documents(q)
+    if q:
+        try:
+            total = await db.starcool_envios.count_documents(q, maxTimeMS=500)
+        except Exception:
+            total = len(items)
+    else:
+        total = await db.starcool_envios.estimated_document_count()
     return {
         "ok": True,
         "total": total,

@@ -1421,7 +1421,6 @@
         if (msg.type === "seguimiento" && activeTab === "status") {
           if (!statusSelectedDate || msg.date === statusSelectedDate) loadSeguimiento();
         }
-        if (msg.type === "starcool" && activeTab === "starcool") loadStarcool();
         if (msg.type === "comando" && (activeTab === "cmd" || activeTab === "reglas")) {
           if (activeTab === "cmd") loadComandos();
           if (activeTab === "reglas") loadReglas();

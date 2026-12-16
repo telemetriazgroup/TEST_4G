@@ -1423,7 +1423,6 @@
         if (msg.type === "seguimiento" && activeTab === "status") {
           if (!statusSelectedDate || msg.date === statusSelectedDate) loadSeguimiento();
         }
-        if (msg.type === "saasa" && activeTab === "saasa") loadSaasa();
         if (msg.type === "comando" && (activeTab === "cmd" || activeTab === "reglas")) {
           if (activeTab === "cmd") loadComandos();
           if (activeTab === "reglas") loadReglas();

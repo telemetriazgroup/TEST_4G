@@ -1474,6 +1474,7 @@ async def _saasa_run_cycle(source: str = "poll") -> dict[str, Any]:
         for it in items:
             st = str(it.get("status") or "unknown")
             counts[st] = counts.get(st, 0) + 1
+        _saasa_state["last_counts"] = counts
         log.info("saasa ciclo %s n=%s counts=%s", cycle_id[:8], len(items), counts)
         return {"ok": True, "cycle_id": cycle_id, "ts": started, "counts": counts, "items": items}
     except Exception as e:
@@ -1557,9 +1558,7 @@ async def homologate_status(limit: int = 20):
 
 @app.get("/api/saasa/status")
 async def saasa_status():
-    pipeline = [{"$group": {"_id": "$status", "n": {"$sum": 1}}}]
-    grouped = await db.saasa_envios.aggregate(pipeline).to_list(20)
-    counts = {row["_id"] or "unknown": row["n"] for row in grouped}
+    counts = dict(_saasa_state.get("last_counts") or {})
     last_by_unit = await _saasa_last_by_unit()
     return {
         "enabled": saasa.env_enabled(),
@@ -1596,7 +1595,13 @@ async def saasa_envios(
     limit = max(1, min(limit, 1000))
     cursor = db.saasa_envios.find(q, {"_id": 0}).sort("ts", -1).limit(limit)
     items = await cursor.to_list(limit)
-    total = await db.saasa_envios.count_documents(q)
+    if q:
+        try:
+            total = await db.saasa_envios.count_documents(q, maxTimeMS=500)
+        except Exception:
+            total = len(items)
+    else:
+        total = await db.saasa_envios.estimated_document_count()
     return {
         "ok": True,
         "total": total,
