@@ -106,6 +106,13 @@ class RelayLabelsBody(BaseModel):
     names: dict[str, str] = Field(default_factory=dict)
 
 
+class HomologateSettingsBody(BaseModel):
+    url: str = ""
+    url2: str = ""
+    enabled: bool | None = None
+    unit: str | None = None
+
+
 class ComandoBody(BaseModel):
     ident: str = "POLLO_BEBE"
     addr: str | None = None
@@ -334,6 +341,7 @@ async def startup() -> None:
     await db.comandos.create_index([("enqueued_at", -1)])
     await db.client_users.create_index("username", unique=True)
     await _ensure_client_users()
+    await _load_homologate_settings()
     await _restore_homologate_queue()
     asyncio.create_task(_homologate_queue_worker())
     asyncio.create_task(_seguimiento_worker())
@@ -530,23 +538,41 @@ async def _recent_duplicate(payload_hash: str, session_id: str | None) -> bool:
     return found is not None
 
 
-async def _post_standard(payload: dict[str, Any]) -> tuple[int | None, str | None]:
-    url = homo.env_url()
+async def _post_one(url: str, payload: dict[str, Any]) -> tuple[int | None, str | None, bool]:
     last_err = None
+    responded = False
     retries = homo.env_retries()
     timeout = homo.env_timeout()
     for attempt in range(1, retries + 1):
         try:
             async with httpx.AsyncClient(timeout=timeout) as http:
                 r = await http.post(url, json=payload)
+            responded = True
             if 200 <= r.status_code < 300:
-                return r.status_code, None
+                return r.status_code, None, True
             last_err = f"http_{r.status_code}"
         except Exception as e:
             last_err = str(e)
         if attempt < retries:
             await asyncio.sleep(0.5 * attempt)
-    return None, last_err
+    return None, last_err, responded
+
+
+async def _post_standard(payload: dict[str, Any]) -> tuple[int | None, str | None, str]:
+    """POST al enlace activo. Si no responde, prueba el segundo."""
+    primary = homo.env_url()
+    backup = homo.env_url2()
+    if not primary:
+        primary, backup = backup, ""
+    if not primary:
+        return None, "no_url", ""
+    status, err, responded = await _post_one(primary, payload)
+    if status or responded or not backup or backup == primary:
+        return status, err, primary
+    status2, err2, _answered = await _post_one(backup, payload)
+    if status2:
+        return status2, None, backup
+    return None, f"{err}; respaldo {err2}", backup
 
 
 async def _homologate_after_persist(doc: dict[str, Any]) -> None:
@@ -582,7 +608,7 @@ async def _homologate_after_persist(doc: dict[str, Any]) -> None:
             await _mark_message(doc, {"homologate_status": "skip", "homologate_reason": "no_payload"})
             return
 
-        url = homo.env_url()
+        url = homo.env_url() or homo.env_url2()
         if not homo.env_enabled() or not url:
             await _mark_message(
                 doc,
@@ -607,13 +633,13 @@ async def _homologate_after_persist(doc: dict[str, Any]) -> None:
             return
 
         await _mark_message(doc, {"homologate_status": "pending", "homologate_hash": payload_hash})
-        http_status, err = await _post_standard(payload)
+        http_status, err, used = await _post_standard(payload)
         now = _now()
         log_doc = {
             "ts": now,
             "i": payload.get("i"),
             "opcodes": classified.get("opcodes") or [],
-            "host": homo.destination_host(url),
+            "host": homo.destination_host(used),
             "http_status": http_status,
             "error": err,
             "status": "ok" if http_status else "error",
@@ -1295,17 +1321,17 @@ async def _homologate_queue_worker() -> None:
                 wait = gap - (time.monotonic() - last)
                 if wait > 0:
                     await asyncio.sleep(wait)
-            if not homo.env_enabled() or not homo.env_url():
-                http_status, err = None, "no_url"
+            if not homo.env_enabled() or not (homo.env_url() or homo.env_url2()):
+                http_status, err, used = None, "no_url", ""
             else:
-                http_status, err = await _post_standard(job["payload"])
+                http_status, err, used = await _post_standard(job["payload"])
             now = _now()
             ok = bool(http_status)
             log_doc = {
                 "ts": now,
                 "i": job.get("i"),
                 "opcodes": list((job.get("payload") or {}).keys()),
-                "host": homo.destination_host(),
+                "host": homo.destination_host(used),
                 "http_status": http_status,
                 "error": err,
                 "status": "ok" if ok else "error",
@@ -1387,6 +1413,60 @@ async def health():
     }
 
 
+async def _load_homologate_settings() -> None:
+    doc = await db.settings.find_one({"_id": "homologate"})
+    if not doc:
+        homo.set_runtime(url=homo.DEFAULT_URL, url2=homo.DEFAULT_URL2, enabled=True)
+        return
+    homo.set_runtime(
+        url=str(doc.get("url") if doc.get("url") is not None else homo.DEFAULT_URL),
+        url2=str(doc.get("url2") if doc.get("url2") is not None else homo.DEFAULT_URL2),
+        enabled=bool(doc.get("enabled", True)),
+        unit=str(doc.get("unit") or ""),
+    )
+
+
+def _check_link(url: str) -> None:
+    if url and not (url.startswith("http://") or url.startswith("https://")):
+        raise HTTPException(400, "el enlace tiene que empezar por http:// o https://")
+
+
+def _homologate_view() -> dict[str, Any]:
+    url = homo.env_url()
+    url2 = homo.env_url2()
+    return {
+        "url": url,
+        "url2": url2,
+        "enabled": homo.env_enabled(),
+        "configured": bool(url or url2) and homo.env_enabled(),
+        "host": homo.destination_host(url),
+        "host2": homo.destination_host(url2),
+        "unit": homo.env_unit(),
+    }
+
+
+@app.get("/api/homologate/settings")
+async def get_homologate_settings():
+    return _homologate_view()
+
+
+@app.put("/api/homologate/settings")
+async def put_homologate_settings(body: HomologateSettingsBody):
+    url = body.url.strip()
+    url2 = body.url2.strip()
+    _check_link(url)
+    _check_link(url2)
+    enabled = True if body.enabled is None else bool(body.enabled)
+    unit = (body.unit or homo.env_unit() or "UNIT111").strip() or "UNIT111"
+    homo.set_runtime(url=url, url2=url2, enabled=enabled, unit=unit)
+    await db.settings.update_one(
+        {"_id": "homologate"},
+        {"$set": {"url": url, "url2": url2, "enabled": enabled, "unit": unit, "updated_at": _now()}},
+        upsert=True,
+    )
+    return _homologate_view()
+
+
 @app.get("/api/homologate/status")
 async def homologate_status(limit: int = 20):
     limit = max(1, min(limit, 100))
@@ -1396,7 +1476,9 @@ async def homologate_status(limit: int = 20):
     errors = await db.messages.count_documents({"homologate_status": "error"})
     return {
         "enabled": homo.env_enabled(),
-        "configured": bool(homo.env_url()),
+        "configured": bool(homo.env_url() or homo.env_url2()),
+        "url": homo.env_url(),
+        "url2": homo.env_url2(),
         "host": homo.destination_host(),
         "unit": homo.env_unit(),
         "pending": pending,

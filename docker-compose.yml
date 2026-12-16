@@ -21,6 +21,8 @@ services:
       MONGO_URL: mongodb://mongo:27017
       MONGO_DB: test_4g
       BRIDGE_URL: http://bridge_9910:8081
+      HOMOLOGATE_URL: http://161.132.53.51:9050/TermoKing/
+      HOMOLOGATE_URL2: http://161.132.206.104:9050/Datos/
     ports:
       - "9081:9081"
     depends_on: [mongo]

@@ -24,17 +24,55 @@ OPS_STANDARD = (OP_SENSOR, OP_CONTROL, OP_ALARM)
 D0X_RE = re.compile(r"^d\d{2}$", re.IGNORECASE)
 
 
+DEFAULT_URL = "http://161.132.53.51:9050/TermoKing/"
+DEFAULT_URL2 = "http://161.132.206.104:9050/Datos/"
+_runtime: dict[str, Any] = {}
+
+
+def _http(value: str) -> str:
+    return (value or "").strip()
+
+
 def env_enabled() -> bool:
+    if "enabled" in _runtime:
+        return bool(_runtime["enabled"])
     raw = (os.getenv("HOMOLOGATE_ENABLED", "1") or "1").strip().lower()
     return raw not in {"0", "false", "no", "off"}
 
 
 def env_url() -> str:
-    return (os.getenv("HOMOLOGATE_URL", "") or "").strip()
+    if "url" in _runtime:
+        return _http(str(_runtime.get("url") or ""))
+    return _http(os.getenv("HOMOLOGATE_URL") or DEFAULT_URL)
+
+
+def env_url2() -> str:
+    if "url2" in _runtime:
+        return _http(str(_runtime.get("url2") or ""))
+    return _http(os.getenv("HOMOLOGATE_URL2") or DEFAULT_URL2)
 
 
 def env_unit() -> str:
+    if _runtime.get("unit"):
+        return str(_runtime["unit"]).strip() or "UNIT111"
     return (os.getenv("HOMOLOGATE_UNIT", "UNIT111") or "UNIT111").strip() or "UNIT111"
+
+
+def set_runtime(
+    *,
+    url: str | None = None,
+    url2: str | None = None,
+    enabled: bool | None = None,
+    unit: str | None = None,
+) -> None:
+    if url is not None:
+        _runtime["url"] = url.strip()
+    if url2 is not None:
+        _runtime["url2"] = url2.strip()
+    if enabled is not None:
+        _runtime["enabled"] = bool(enabled)
+    if unit is not None:
+        _runtime["unit"] = unit.strip()
 
 
 def env_timeout() -> float:

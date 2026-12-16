@@ -337,6 +337,10 @@
     btnSentPrev: document.getElementById("btnSentPrev"),
     btnSentNext: document.getElementById("btnSentNext"),
     btnRefreshSent: document.getElementById("btnRefreshSent"),
+    homoUrl: document.getElementById("homoUrl"),
+    homoUrl2: document.getElementById("homoUrl2"),
+    btnHomoSave: document.getElementById("btnHomoSave"),
+    homoUrlState: document.getElementById("homoUrlState"),
     btnExportErrors: document.getElementById("btnExportErrors"),
     panelStatus: document.getElementById("panelStatus"),
     statusTitle: document.getElementById("statusTitle"),
@@ -1844,6 +1848,47 @@
     sentSkip = 0;
     loadSent();
   });
+  async function loadHomoLink() {
+    if (!els.homoUrl) return;
+    try {
+      const r = await fetch(`${API}/api/homologate/settings`);
+      const data = await r.json();
+      els.homoUrl.value = data.url || "";
+      if (els.homoUrl2) els.homoUrl2.value = data.url2 || "";
+      homoConfigured = !!(data.configured && data.enabled);
+      if (els.homoUrlState) {
+        els.homoUrlState.textContent = data.url
+          ? `Activo: ${data.url}` + (data.url2 ? `. Respaldo si no responde: ${data.url2}` : ". Sin respaldo.")
+          : "Sin enlace activo.";
+      }
+    } catch (e) {
+      if (els.homoUrlState) els.homoUrlState.textContent = String(e);
+    }
+  }
+  if (els.btnHomoSave) els.btnHomoSave.addEventListener("click", async () => {
+    const url = (els.homoUrl && els.homoUrl.value || "").trim();
+    const url2 = (els.homoUrl2 && els.homoUrl2.value || "").trim();
+    if (els.homoUrlState) els.homoUrlState.textContent = "Guardando…";
+    try {
+      const r = await fetch(`${API}/api/homologate/settings`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url, url2 }),
+      });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.detail || data.error || r.statusText);
+      homoConfigured = !!(data.configured && data.enabled);
+      if (els.homoUrlState) {
+        els.homoUrlState.textContent = data.url
+          ? `Activo: ${data.url}` + (data.url2 ? `. Respaldo si no responde: ${data.url2}` : ". Sin respaldo.")
+          : "Sin enlace activo.";
+      }
+      refreshHomoQueue();
+    } catch (e) {
+      if (els.homoUrlState) els.homoUrlState.textContent = String(e);
+    }
+  });
+  loadHomoLink();
   if (els.sentStatus) els.sentStatus.addEventListener("change", () => {
     sentSkip = 0;
     loadSent();

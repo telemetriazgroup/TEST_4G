@@ -302,6 +302,12 @@
         <button type="button" id="btnExportErrors" class="btn ghost">Descargar errores</button>
         <button type="button" id="btnRefreshSent" class="btn primary">Actualizar</button>
       </div>
+      <div class="filters">
+        <input type="url" id="homoUrl" value="http://161.132.53.51:9050/TermoKing/" aria-label="Enlace activo" style="min-width:22rem" />
+        <input type="url" id="homoUrl2" value="http://161.132.206.104:9050/Datos/" aria-label="Enlace de respaldo" style="min-width:22rem" />
+        <button type="button" id="btnHomoSave" class="btn primary">Guardar enlaces</button>
+        <span id="homoUrlState" class="hint">Activo el 9050. El segundo solo se usa si el primero no responde.</span>
+      </div>
       <div id="sentWrap" class="hours-wrap">
         <table class="capture-table" id="sentTable">
           <thead>
