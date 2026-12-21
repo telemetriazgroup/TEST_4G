@@ -6,7 +6,9 @@ from homologate import (
     classify_frame,
     date_key,
     hour_key,
+    normalize_ident,
     parse_tk_rx,
+    poll_minutes_for,
     split_json_objects,
 )
 
@@ -144,6 +146,40 @@ def test_tk_response_without_separator():
     assert payload["d03"] == d03["payload"]
 
 
+MAC_HB_DOS = "d40ad0200e00100d"
+MAC_HB_UNO = "d40ad0200e000f04"
+MAC_HB_FULL = "d4ad20e010d800"
+MAC_RX_D02 = (
+    "d4ad20e010d81b0204000082a70012fffe7f78ff61ff5f01ab02ff7ff900fe7ffe7ffe7ffe7f1d00"
+    "fe7ffe7ffe7fa7013c005f0065006700fe7ffe7f1e00640023036b0100002b000000ed090000fe7ffe7f"
+    "12ff78fffe7f00002e026502fe7fff7ffe7ffe7f022b1b04"
+)
+MAC_RX_D03 = (
+    "d4ad20e010d81b0204000082a701000030f86400030100fe00fe7ffe7ffe7ffe7f0807060000ffffffffb2ba1b04"
+)
+
+
+def test_mac_device_uses_short_id():
+    """El latido relleno y la respuesta identifican al equipo por la forma corta."""
+    assert parse_tk_rx(MAC_HB_DOS) == {"imei": "d4ad20e010d", "payload": "", "opcode": None}
+    assert parse_tk_rx(MAC_HB_UNO)["imei"] == "d4ad20e00f4"
+    assert parse_tk_rx(MAC_HB_FULL)["imei"] == "d4ad20e010d"
+    d02 = parse_tk_rx(MAC_RX_D02)
+    d03 = parse_tk_rx(MAC_RX_D03)
+    assert d02["imei"] == "d4ad20e010d"
+    assert d02["opcode"] == "82a700"
+    assert d02["payload"].startswith("1b0204000082a700")
+    assert d03["imei"] == "d4ad20e010d"
+    assert d03["opcode"] == "82a701"
+    payload = build_tk_payload(d02["imei"], d02["payload"], d03["payload"])
+    assert payload["i"] == "d4ad20e010d"
+    assert payload["d08"] == ""
+    assert normalize_ident("D4AD20E010D8") == "d4ad20e010d"
+    assert normalize_ident("869387065275548") == "869387065275548"
+    assert poll_minutes_for(2, {"d4ad20e010d": 4}, "d4ad20e010d") == 4
+    assert poll_minutes_for(2, {"d4ad20e010d": 4}, "869387065275548") == 2
+
+
 def test_hour_key_lima():
     assert hour_key("2026-09-09T15:26:41.752381Z") == "2026-09-09 10:00"
     assert date_key("2026-09-09T15:26:41.752381Z") == "2026-09-09"
@@ -156,5 +192,6 @@ if __name__ == "__main__":
     test_forma_b_does_not_map_alarm_to_d02()
     test_tk_response_splits_imei_and_blocks()
     test_tk_response_without_separator()
+    test_mac_device_uses_short_id()
     test_hour_key_lima()
     print("ok")

@@ -836,8 +836,8 @@ async def _tk_one_cycle(addr: str, ip: str, session_id: str | None, known_imei: 
 
 
 def _clean_imei(raw: str | None) -> str:
-    imei = "".join(ch for ch in str(raw or "") if ch.isdigit())
-    if len(imei) < 8 or len(imei) > 20:
+    imei = homo.normalize_ident(raw)
+    if not imei:
         raise HTTPException(400, "IMEI no válido")
     return imei
 

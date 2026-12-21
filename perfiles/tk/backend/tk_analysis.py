@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from homologate import short_mac_id
 from decode_tk import (
     crc16_tk,
     decode_82a700,
@@ -750,6 +751,8 @@ def frames_in(text: str) -> list[dict[str, str | None]]:
             imei = text_imei
     except ValueError:
         imei = None
+    if not imei:
+        imei = short_mac_id(sample)
     found: list[dict[str, str | None]] = []
     start = 0
     while True:
@@ -782,6 +785,8 @@ def isolate_frame(text: str) -> dict[str, str | None]:
                 imei = text_imei
         except ValueError:
             imei = None
+        if not imei:
+            imei = short_mac_id(sample)
     if start < 0:
         return {"imei": imei, "frame": low}
     end = low.find("1b04", start + 4)

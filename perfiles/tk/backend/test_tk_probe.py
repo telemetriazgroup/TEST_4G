@@ -91,6 +91,16 @@ def test_ext_clock_is_not_bcd():
     assert _value(decoded, "Setpoint") == "12.3 °C"
 
 
+def test_pasted_mac_reply_uses_short_id():
+    decoded = decode_pasted(
+        "d4ad20e010d81b0204000082a70012fffe7f78ff61ff5f01ab02ff7ff900fe7ffe7ffe7ffe7f1d00"
+        "fe7ffe7ffe7fa7013c005f0065006700fe7ffe7f1e00640023036b0100002b000000ed090000fe7ffe7f"
+        "12ff78fffe7f00002e026502fe7fff7ffe7ffe7f022b1b04"
+    )
+    assert decoded["imei"] == "d4ad20e010d"
+    assert decoded["opcode"] == "82A700"
+
+
 def test_pasted_rx_splits_imei():
     decoded = decode_pasted(RX_SENSOR)
     assert decoded["imei"] == "869387065275548"
@@ -157,6 +167,7 @@ if __name__ == "__main__":
     test_hold_stops_autosend()
     test_trip_clock_and_unit_mode()
     test_ext_clock_is_not_bcd()
+    test_pasted_mac_reply_uses_short_id()
     test_pasted_rx_splits_imei()
     test_alarm_number()
     test_probe_decodes_and_does_not_build_post()

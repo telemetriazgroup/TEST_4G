@@ -1,0 +1,514 @@
+{
+  "exported_at": "2026-12-21T16:55:04.601Z",
+  "source": "serial_live",
+  "format": "all",
+  "session": {
+    "ip": "138.84.39.248",
+    "port": 32317,
+    "addr": "138.84.39.248:32317",
+    "session_id": "e498add8-5913-4f11-be7e-de215c763e3c"
+  },
+  "count": 50,
+  "frames": [
+    {
+      "ts": "2026-12-21T16:09:50.251630Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:10:50.253224Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:11:50.258646Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:12:50.253885Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:12:58.322356Z",
+      "direction": "tx",
+      "value_type": "hex",
+      "hex": "1b0204000082a71000cae91b04",
+      "decimal": "27 2 4 0 0 130 167 16 0 202 233 27 4",
+      "ascii": ".............",
+      "frame_len": 13,
+      "text": "\u001b\u0002\u0004\u0000\u0000��\u0010\u0000��\u001b\u0004"
+    },
+    {
+      "ts": "2026-12-21T16:12:58.419278Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d4ad20e010d81b0204000082a70012fffe7f78ff61ff5f01ab02ff7ff900fe7ffe7ffe7ffe7f1d00fe7ffe7ffe7fa7013c005f0065006700fe7ffe7f1e00640023036b0100002b000000ed090000fe7ffe7f12ff78fffe7f00002e026502fe7fff7ffe7ffe7f022b1b04",
+      "decimal": "212 173 32 224 16 216 27 2 4 0 0 130 167 0 18 255 254 127 120 255 97 255 95 1 171 2 255 127 249 0 254 127 254 127 254 127 254 127 29 0 254 127 254 127 254 127 167 1 60 0 95 0 101 0 103 0 254 127 254 127 30 0 100 0 35 3 107 1 0 0 43 0 0 0 237 9 0 0 254 127 254 127 18 255 120 255 254 127 0 0 46 2 101 2 254 127 255 127 254 127 254 127 2 43 27 4",
+      "ascii": ".. ...............x.a._.........................<._.e.g.......d.#.k...+.............x.......e..........+..",
+      "frame_len": 106,
+      "text": "ԭ �\u0010�\u001b\u0002\u0004\u0000\u0000��\u0000\u0012��x�a�_\u0001�\u0002��\u0000����\u001d\u0000����\u0001<\u0000_\u0000e\u0000g\u0000��\u001e\u0000d\u0000#\u0003k\u0001\u0000\u0000+\u0000\u0000\u0000�\t\u0000\u0000��\u0012�x��\u0000\u0000.\u0002e\u0002����\u0002+\u001b\u0004"
+    },
+    {
+      "ts": "2026-12-21T16:13:28.189329Z",
+      "direction": "tx",
+      "value_type": "hex",
+      "hex": "1b0204000082a71000cae81b04",
+      "decimal": "27 2 4 0 0 130 167 16 0 202 232 27 4",
+      "ascii": ".............",
+      "frame_len": 13,
+      "text": "\u001b\u0002\u0004\u0000\u0000��\u0010\u0000��\u001b\u0004"
+    },
+    {
+      "ts": "2026-12-21T16:13:54.050394Z",
+      "direction": "tx",
+      "value_type": "hex",
+      "hex": "1b0204000082a71001dac81b04",
+      "decimal": "27 2 4 0 0 130 167 16 1 218 200 27 4",
+      "ascii": ".............",
+      "frame_len": 13,
+      "text": "\u001b\u0002\u0004\u0000\u0000��\u0010\u0001��\u001b\u0004"
+    },
+    {
+      "ts": "2026-12-21T16:13:54.149129Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d4ad20e010d81b0204000082a701000030f86400030100fe00fe7ffe7ffe7ffe7f0807060000ffffffffb2ba1b04",
+      "decimal": "212 173 32 224 16 216 27 2 4 0 0 130 167 1 0 0 48 248 100 0 3 1 0 254 0 254 127 254 127 254 127 254 127 8 7 6 0 0 255 255 255 255 178 186 27 4",
+      "ascii": ".. .............0.d...........................",
+      "frame_len": 46,
+      "text": "ԭ �\u0010�\u001b\u0002\u0004\u0000\u0000��\u0001\u0000\u00000�d\u0000\u0003\u0001\u0000�\u0000����\b\u0007\u0006\u0000\u0000������\u001b\u0004"
+    },
+    {
+      "ts": "2026-12-21T16:14:54.255937Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:15:54.263478Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:16:54.268750Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:17:54.265573Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:18:54.278200Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:19:54.284100Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:20:54.284015Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:21:54.287134Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:22:54.282569Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:23:54.280994Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:24:54.282072Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:25:54.290391Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:26:54.290488Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:27:54.290252Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:28:54.292123Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:29:54.297186Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:30:54.296322Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:31:54.305714Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:32:54.318134Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:33:54.306155Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:34:54.308924Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:35:54.309783Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:36:54.312714Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:37:54.319249Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:38:54.318326Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:39:54.321078Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:40:38.458916Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d4ad20e010d800",
+      "decimal": "212 173 32 224 16 216 0",
+      "ascii": ".. ....",
+      "frame_len": 7,
+      "text": "ԭ �\u0010�\u0000"
+    },
+    {
+      "ts": "2026-12-21T16:41:39.331429Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:42:39.323122Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:43:39.337745Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:44:39.335143Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:45:39.329479Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:46:39.343112Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:47:39.334827Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:48:39.339081Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:49:39.339349Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:50:39.345170Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:51:39.349829Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:52:39.350542Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:53:39.345431Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    },
+    {
+      "ts": "2026-12-21T16:54:39.351190Z",
+      "direction": "rx",
+      "value_type": "hex",
+      "hex": "d40ad0200e00100d",
+      "decimal": "212 10 208 32 14 0 16 13",
+      "ascii": "... ....",
+      "frame_len": 8,
+      "text": "�\n� \u000e\u0000\u0010\r"
+    }
+  ]
+}

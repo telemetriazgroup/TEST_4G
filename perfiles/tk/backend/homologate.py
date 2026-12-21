@@ -70,7 +70,7 @@ def parse_poll_minutes(value: Any) -> int:
 
 def poll_minutes_for(general: int, overrides: dict[str, int], imei: str | None) -> int:
     """Minutos de este IMEI, o el general si no tiene valor propio."""
-    key = "".join(ch for ch in str(imei or "") if ch.isdigit())
+    key = normalize_ident(imei) or ""
     if key and key in overrides:
         return int(overrides[key])
     return int(general)
@@ -312,6 +312,61 @@ def classify_frame(doc: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+_HEX = set("0123456789abcdef")
+
+
+def _unstuff_mac(blob: str) -> str | None:
+    """Latido de 8 bytes: un 0 delante de cada byte siguiente y sin el último dígito."""
+    if len(blob) != 16 or not blob.startswith("d4"):
+        return None
+    out = blob[:2]
+    i = 2
+    while len(blob) - i > 2:
+        group = blob[i : i + 3]
+        if group[0] != "0":
+            return None
+        out += group[1:]
+        i += 3
+    if blob[i] != "0":
+        return None
+    out += blob[i + 1]
+    if len(out) != 11:
+        return None
+    return out
+
+
+def short_mac_id(raw: str | None) -> str | None:
+    """Identificador corto del equipo de red, por ejemplo d4ad20e010d."""
+    blob = str(raw or "").strip().lower()
+    if not blob or any(ch not in _HEX for ch in blob) or not blob.startswith("d4"):
+        return None
+    if len(blob) == 11:
+        return blob
+    if len(blob) == 12:
+        return blob[:11]
+    if len(blob) == 14 and blob.endswith("00"):
+        return blob[:11]
+    if len(blob) == 16:
+        return _unstuff_mac(blob)
+    return None
+
+
+def normalize_ident(raw: str | None) -> str | None:
+    """IMEI numérico, o la forma corta de la MAC si el equipo empieza por d4."""
+    text = str(raw or "").strip().lower()
+    if text.isdigit() and 8 <= len(text) <= 20:
+        return text
+    compact = "".join(ch for ch in text if ch in _HEX)
+    return short_mac_id(compact)
+
+
+def _ident_from_head(head: str) -> str | None:
+    mac = short_mac_id(head)
+    if mac:
+        return mac
+    return _ascii_digits(head)
+
+
 def _ascii_digits(hex_pairs: str) -> str | None:
     raw = str(hex_pairs or "")
     if not raw or len(raw) % 2:
@@ -339,13 +394,15 @@ def parse_tk_rx(hex_str: str | None) -> dict[str, Any] | None:
 
     El módem puede separar el IMEI con ffffffff o pegar la trama justo
     después. Un ffffffff que va dentro de la trama no es el separador.
+    Los equipos de red empiezan por d4: el latido viene relleno y la
+    respuesta trae la MAC pegada a la trama. El identificador es la forma corta.
     """
     blob = re.sub(r"[^0-9a-fA-F]", "", str(hex_str or "")).lower()
     if not blob:
         return None
     start = blob.find("1b02")
     if start < 0:
-        imei = _ascii_digits(blob)
+        imei = _ident_from_head(blob)
         if imei:
             return {"imei": imei, "payload": "", "opcode": None}
         return None
@@ -353,7 +410,7 @@ def parse_tk_rx(hex_str: str | None) -> dict[str, Any] | None:
     marker = "ffffffff"
     if head.endswith(marker):
         head = head[: -len(marker)]
-    imei = _ascii_digits(head)
+    imei = _ident_from_head(head)
     payload = blob[start:]
     opcode = tk_reply_opcode(payload)
     if imei or payload:

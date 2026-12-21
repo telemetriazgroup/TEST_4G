@@ -19,7 +19,13 @@ SNAP_KEEP_DAYS = 7
 
 
 def _digits(imei: str | None) -> str:
-    return "".join(ch for ch in str(imei or "") if ch.isdigit())
+    text = str(imei or "").strip().lower()
+    compact = "".join(ch for ch in text if ch in "0123456789abcdef")
+    if compact.startswith("d4") and len(compact) in {11, 12}:
+        return compact[:11]
+    if compact.startswith("d4") and len(compact) == 14 and compact.endswith("00"):
+        return compact[:11]
+    return "".join(ch for ch in text if ch.isdigit())
 
 
 def split_addr(addr: str | None) -> tuple[str, str]:

@@ -1,8 +1,14 @@
 """La ficha clasifica conectados y silencio de 2 h sin leer tramas."""
 
-from imei_roster import build_view
+from imei_roster import _digits, build_view
 
 NOW = "2026-12-16T20:00:00+00:00"
+
+
+def test_roster_keeps_short_mac():
+    assert _digits("d4ad20e010d") == "d4ad20e010d"
+    assert _digits("d4ad20e010d8") == "d4ad20e010d"
+    assert _digits("869387065333990") == "869387065333990"
 
 
 def test_connected_and_silent():
@@ -44,5 +50,6 @@ def test_connected_and_silent():
 
 
 if __name__ == "__main__":
+    test_roster_keeps_short_mac()
     test_connected_and_silent()
     print("ok")
