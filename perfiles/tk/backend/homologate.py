@@ -418,6 +418,163 @@ def parse_tk_rx(hex_str: str | None) -> dict[str, Any] | None:
     return None
 
 
+def poll_state(
+    *,
+    grace_left: float,
+    last_query_age_s: float | None,
+    last_answer_age_s: float | None,
+    period_s: float,
+) -> str:
+    """Estado de consulta de un equipo en línea."""
+    if grace_left > 0:
+        return "espera"
+    if last_query_age_s is None or last_query_age_s > period_s + 90:
+        return "atrasado"
+    if last_answer_age_s is not None and last_answer_age_s <= period_s + 90:
+        return "contesto"
+    return "sin_respuesta"
+
+
+def poll_summary(rows: list[dict[str, Any]]) -> dict[str, int]:
+    counts = {"en_linea": len(rows), "espera": 0, "atrasado": 0, "contesto": 0, "sin_respuesta": 0}
+    for row in rows:
+        state = row.get("state")
+        if state in counts:
+            counts[state] += 1
+    return counts
+
+
+def board_cards(live: list[dict[str, Any]], last: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Una ficha por equipo. Los intentos sin identificador quedan en una sola ficha."""
+    by_ident: dict[str, dict[str, Any]] = {}
+    missing: dict[str, Any] = {
+        "i": None,
+        "kind": "missing",
+        "count": 0,
+        "live_count": 0,
+        "status": None,
+        "error": None,
+        "http_status": None,
+        "ts": None,
+        "addr": None,
+        "ip": None,
+        "live": False,
+    }
+    seen_addr: set[str] = set()
+
+    def newer(left: Any, right: Any) -> bool:
+        return str(left or "") >= str(right or "")
+
+    def touch_missing(entry: dict[str, Any], live_flag: bool) -> None:
+        missing["count"] += 1
+        if live_flag:
+            missing["live_count"] += 1
+            missing["live"] = True
+        if newer(entry.get("ts"), missing.get("ts")) or not missing.get("ts"):
+            missing["ts"] = entry.get("ts")
+            missing["status"] = entry.get("status") or ("pending" if live_flag else "error")
+            missing["error"] = entry.get("error")
+            missing["http_status"] = entry.get("http_status")
+            missing["addr"] = entry.get("addr")
+            missing["ip"] = entry.get("ip")
+
+    for dev in live:
+        imei = normalize_ident(dev.get("imei")) or (str(dev.get("imei")).strip() if dev.get("imei") else None)
+        addr = dev.get("addr")
+        remembered = last.get(imei) if imei else None
+        if remembered is None and addr:
+            remembered = last.get(f"addr:{addr}")
+        remembered = remembered or {}
+        if addr:
+            seen_addr.add(str(addr))
+        if imei:
+            candidate = {
+                "i": imei,
+                "kind": "imei",
+                "addr": addr,
+                "ip": dev.get("ip"),
+                "status": remembered.get("status") or "pending",
+                "error": remembered.get("error"),
+                "http_status": remembered.get("http_status"),
+                "ts": remembered.get("ts"),
+                "live": True,
+            }
+            current = by_ident.get(imei)
+            if current is None:
+                by_ident[imei] = candidate
+            else:
+                current["live"] = True
+                if newer(candidate.get("ts"), current.get("ts")):
+                    by_ident[imei] = candidate
+            continue
+        touch_missing(
+            {
+                "ts": remembered.get("ts"),
+                "status": remembered.get("status") or "pending",
+                "error": remembered.get("error"),
+                "http_status": remembered.get("http_status"),
+                "addr": addr,
+                "ip": dev.get("ip"),
+            },
+            True,
+        )
+
+    for entry in last.values():
+        imei = normalize_ident(entry.get("i")) or (str(entry.get("i")).strip() if entry.get("i") else None)
+        addr = entry.get("addr")
+        if imei:
+            if imei in by_ident:
+                continue
+            by_ident[imei] = {
+                "i": imei,
+                "kind": "imei",
+                "addr": addr,
+                "ip": entry.get("ip"),
+                "status": entry.get("status") or "error",
+                "error": entry.get("error"),
+                "http_status": entry.get("http_status"),
+                "ts": entry.get("ts"),
+                "live": False,
+            }
+            continue
+        if addr and str(addr) in seen_addr:
+            continue
+        if addr:
+            seen_addr.add(str(addr))
+        touch_missing(entry, False)
+
+    cards = list(by_ident.values())
+
+    def rank(card: dict[str, Any]) -> int:
+        if card.get("live") and card.get("status") != "ok":
+            return 0
+        if card.get("live"):
+            return 1
+        if card.get("status") != "ok":
+            return 2
+        return 3
+
+    cards.sort(key=lambda card: str(card.get("ts") or ""), reverse=True)
+    cards.sort(key=rank)
+    if missing["count"]:
+        if missing["live"]:
+            cards.insert(0, missing)
+        else:
+            cards.append(missing)
+
+    live_cards = [card for card in cards if card.get("kind") == "imei" and card.get("live")]
+    return {
+        "items": cards,
+        "live_sessions": len(live),
+        "with_imei": len(live_cards),
+        "ok": sum(1 for card in live_cards if card.get("status") == "ok"),
+        "error": sum(1 for card in live_cards if card.get("status") not in {"ok", "pending"}),
+        "pending": sum(1 for card in live_cards if card.get("status") == "pending"),
+        "missing": missing["count"],
+        "missing_live": missing["live_count"],
+    }
+
+
 def build_tk_payload(imei: str, d02: str, d03: str, unit: str | None = None) -> dict[str, Any]:
     return {
         "i": str(imei),

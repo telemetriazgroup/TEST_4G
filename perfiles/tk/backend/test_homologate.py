@@ -1,6 +1,7 @@
 """Criterios de aceptación de datos_homologar.md (sin Mongo / HTTP)."""
 
 from homologate import (
+    board_cards,
     build_standard,
     build_tk_payload,
     classify_frame,
@@ -9,6 +10,8 @@ from homologate import (
     normalize_ident,
     parse_tk_rx,
     poll_minutes_for,
+    poll_state,
+    poll_summary,
     split_json_objects,
 )
 
@@ -180,6 +183,63 @@ def test_mac_device_uses_short_id():
     assert poll_minutes_for(2, {"d4ad20e010d": 4}, "869387065275548") == 2
 
 
+def test_board_one_card_per_imei_and_one_missing():
+    live = [
+        {"addr": "10.0.0.1:1000", "ip": "10.0.0.1", "imei": "869387065333990"},
+        {"addr": "10.0.0.2:2000", "ip": "10.0.0.2", "imei": "d4ad20e010d"},
+        {"addr": "10.0.0.3:3000", "ip": "10.0.0.3", "imei": None},
+    ]
+    last = {
+        "869387065333990": {
+            "i": "869387065333990",
+            "addr": "10.0.0.1:1000",
+            "status": "ok",
+            "ts": "2026-12-22T22:00:00+00:00",
+        },
+        "addr:10.0.0.9:9000": {
+            "i": None,
+            "addr": "10.0.0.9:9000",
+            "status": "error",
+            "error": "sin d02",
+            "ts": "2026-12-22T21:00:00+00:00",
+        },
+        "addr:10.0.0.8:8000": {
+            "i": None,
+            "addr": "10.0.0.8:8000",
+            "status": "error",
+            "error": "sin IMEI",
+            "ts": "2026-12-22T20:00:00+00:00",
+        },
+    }
+    board = board_cards(live, last)
+    ids = [row.get("i") for row in board["items"] if row.get("kind") == "imei"]
+    missing = [row for row in board["items"] if row.get("kind") == "missing"]
+    assert ids == ["869387065333990", "d4ad20e010d"] or set(ids) == {"869387065333990", "d4ad20e010d"}
+    assert len(missing) == 1
+    assert missing[0]["count"] == 3
+    assert missing[0]["live_count"] == 1
+    assert board["with_imei"] == 2
+    assert board["ok"] == 1
+    assert sum(1 for row in board["items"] if not row.get("i")) == 1
+
+
+def test_poll_check_marks_late_and_silent():
+    assert poll_state(grace_left=40, last_query_age_s=None, last_answer_age_s=None, period_s=240) == "espera"
+    assert poll_state(grace_left=0, last_query_age_s=None, last_answer_age_s=None, period_s=240) == "atrasado"
+    assert poll_state(grace_left=0, last_query_age_s=400, last_answer_age_s=400, period_s=240) == "atrasado"
+    assert poll_state(grace_left=0, last_query_age_s=30, last_answer_age_s=30, period_s=240) == "contesto"
+    assert poll_state(grace_left=0, last_query_age_s=30, last_answer_age_s=None, period_s=240) == "sin_respuesta"
+    counts = poll_summary(
+        [
+            {"state": "contesto"},
+            {"state": "sin_respuesta"},
+            {"state": "atrasado"},
+            {"state": "espera"},
+        ]
+    )
+    assert counts == {"en_linea": 4, "espera": 1, "atrasado": 1, "contesto": 1, "sin_respuesta": 1}
+
+
 def test_hour_key_lima():
     assert hour_key("2026-09-09T15:26:41.752381Z") == "2026-09-09 10:00"
     assert date_key("2026-09-09T15:26:41.752381Z") == "2026-09-09"
@@ -193,5 +253,7 @@ if __name__ == "__main__":
     test_tk_response_splits_imei_and_blocks()
     test_tk_response_without_separator()
     test_mac_device_uses_short_id()
+    test_board_one_card_per_imei_and_one_missing()
+    test_poll_check_marks_late_and_silent()
     test_hour_key_lima()
     print("ok")

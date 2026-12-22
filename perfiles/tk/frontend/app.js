@@ -256,6 +256,7 @@
     pollGeneral: document.getElementById("pollGeneral"),
     pollMinutes: document.getElementById("pollMinutes"),
     pollHint: document.getElementById("pollHint"),
+    pollCheck: document.getElementById("pollCheck"),
     emptyDevices: document.getElementById("emptyDevices"),
     emptySerial: document.getElementById("emptySerial"),
     emptyHistory: document.getElementById("emptyHistory"),
@@ -418,6 +419,8 @@
   let archiveTotal = 0;
   let archiveStale = false;
   let sentSkip = 0;
+  let sentFocus = "";
+  let tkBoardData = null;
   let sentTotal = 0;
   const PAGE = 100;
   let statusSelectedDate = "";
@@ -1544,11 +1547,23 @@
 
   async function loadDevices() {
     try {
-      const [r, tk, schedule] = await Promise.all([
+      const [r, tk, schedule, check] = await Promise.all([
         fetch(`${API}/api/devices`),
         fetch(`${API}/api/tk/targets`).catch(() => null),
         fetch(`${API}/api/tk/intervals`).catch(() => null),
+        fetch(`${API}/api/tk/poll-check`).catch(() => null),
       ]);
+      const poll = check && check.ok ? await check.json() : null;
+      const pollByAddr = {};
+      ((poll && poll.items) || []).forEach((row) => {
+        if (row.addr) pollByAddr[row.addr] = row;
+      });
+      if (els.pollCheck) {
+        const c = (poll && poll.counts) || {};
+        els.pollCheck.textContent = poll
+          ? `Consulta: ${c.en_linea || 0} en línea · ${c.contesto || 0} contestaron · ${c.sin_respuesta || 0} sin respuesta · ${c.atrasado || 0} atrasados · ${c.espera || 0} en espera`
+          : "Consulta: no se pudo revisar";
+      }
       if (schedule && schedule.ok) applyPollSchedule(await schedule.json());
       const data = await r.json();
       const known = tk ? ((await tk.json()).devices || []) : [];
@@ -1558,7 +1573,10 @@
       });
       const devices = (data.devices || []).map((d) => {
         const extra = byAddr[d.addr] || {};
+        const seen = pollByAddr[d.addr] || {};
         return {
+          pollState: seen.state || "",
+          pollResult: seen.result || "",
           ...d,
           imei: d.imei || extra.imei || null,
           session_id: d.session_id || extra.session_id || null,
@@ -1569,6 +1587,15 @@
     } catch (e) {
       console.warn(e);
     }
+  }
+
+  function pollStateLabel(d) {
+    if (d.pollState === "contesto") return "contestó la última consulta";
+    if (d.pollState === "sin_respuesta") return "consultado · sin respuesta";
+    if (d.pollState === "atrasado") return "atrasado · no se le ha consultado";
+    if (d.pollState === "espera") return "espera 3 min antes de consultar";
+    if (d.pollState === "sin_imei") return "sin IMEI · aún no se consulta";
+    return d.pollResult || "";
   }
 
   function renderDevices(devices) {
@@ -1596,6 +1623,9 @@
         `<div class="meta">${esc(where)}` +
         (d.session_id ? ` · ses ${esc(String(d.session_id).slice(0, 8))}` : "") +
         `</div>` +
+        (d.pollState
+          ? `<div class="meta">${esc(pollStateLabel(d))}</div>`
+          : "") +
         (d.imei
           ? `<div class="imei-poll">` +
             `<span class="${own ? "own" : ""}">${own ? "propio" : "general"}</span>` +
@@ -1838,28 +1868,46 @@
 
   function renderTkBoard(data) {
     if (!els.tkUnits) return;
+    tkBoardData = data;
     els.tkUnits.innerHTML = "";
     const items = (data && data.items) || [];
     for (const row of items) {
-      const div = document.createElement("div");
+      const div = document.createElement("button");
+      div.type = "button";
       const st = row.status || "pending";
-      div.className = "saasa-chip" + (row.live ? "" : " off");
-      div.innerHTML =
-        `<strong class="mono">${esc(row.i || "sin IMEI")}</strong>` +
-        `<span class="type-badge st-${esc(st === "pending" ? "queued" : st)}">${esc(tkPostLabel(row))}</span>` +
-        `<span class="muted">${esc(row.ts ? formatTs(row.ts) : "aún no")}</span>` +
-        `<span class="muted">${esc(row.live ? "en línea" : "fuera")} · ${esc(row.addr || row.ip || "—")}</span>`;
+      const missing = row.kind === "missing";
+      const focus = missing ? "none" : String(row.i || "");
+      div.className = "saasa-chip" + (row.live ? "" : " off") + (sentFocus && sentFocus === focus ? " on" : "");
+      div.innerHTML = missing
+        ? `<strong>sin IMEI</strong>` +
+          `<span class="type-badge st-${esc(st === "pending" ? "queued" : st)}">${esc(tkPostLabel(row))}</span>` +
+          `<span class="muted">${esc(row.count || 0)} intento(s) · ${esc(row.live_count || 0)} en línea</span>` +
+          `<span class="muted">${esc(row.ts ? formatTs(row.ts) : "aún no")}</span>`
+        : `<strong class="mono">${esc(row.i || "sin IMEI")}</strong>` +
+          `<span class="type-badge st-${esc(st === "pending" ? "queued" : st)}">${esc(tkPostLabel(row))}</span>` +
+          `<span class="muted">${esc(row.ts ? formatTs(row.ts) : "aún no")}</span>` +
+          `<span class="muted">${esc(row.live ? "en línea" : "fuera")} · ${esc(row.addr || row.ip || "—")}</span>`;
+      div.addEventListener("click", () => {
+        sentFocus = sentFocus === focus ? "" : focus;
+        sentSkip = 0;
+        renderTkBoard(tkBoardData);
+        loadSent();
+      });
       els.tkUnits.appendChild(div);
     }
     if (els.tkBoardMeta) {
       const host = data && data.host ? data.host : "sin host";
+      const filtro = sentFocus === "none" ? " · viendo sin IMEI" : sentFocus ? ` · viendo ${sentFocus}` : "";
       els.tkBoardMeta.textContent =
         `${data && data.enabled === false ? "pausado" : "activo"} · ${host}` +
         ` · sesiones ${data ? data.live_sessions : 0}` +
         ` · con IMEI ${data ? data.with_imei : 0}` +
         ` · POST OK ${data ? data.ok : 0}` +
         ` · error ${data ? data.error : 0}` +
-        ` · sin envío ${data ? data.pending : 0}`;
+        ` · sin envío ${data ? data.pending : 0}` +
+        ` · sin IMEI ${data ? data.missing || 0 : 0}` +
+        filtro +
+        " · pulsa una ficha para ver sus tramas";
     }
   }
 
@@ -1908,6 +1956,7 @@
         `<td><span class="type-badge src-${esc(it.source || "queue")}">${esc(sourceLabel(it.source))}</span></td>` +
         `<td><span class="type-badge st-${esc(it.status || "")}">${esc(statusLabel(it.status))}</span></td>` +
         `<td class="mono">${esc(it.i || "—")}</td>` +
+        `<td class="mono muted">${esc(it.addr || it.ip || "—")}</td>` +
         `<td class="mono muted">${esc(it.hour || "—")}</td>` +
         `<td class="mono">${esc(it.http_status != null ? it.http_status : it.error || "—")}</td>` +
         `<td class="payload-cell"><details><summary>${esc(preview || "ver JSON")}</summary><pre>${esc(json)}</pre></details></td>`;
@@ -1922,6 +1971,7 @@
     if (els.sentStatus && els.sentStatus.value !== "all") p.set("status", els.sentStatus.value);
     if (els.sentFrom && els.sentFrom.value) p.set("date_from", els.sentFrom.value);
     if (els.sentTo && els.sentTo.value) p.set("date_to", els.sentTo.value);
+    if (sentFocus) p.set("ident", sentFocus);
     p.set("limit", String(PAGE));
     p.set("skip", String(sentSkip));
     try {
