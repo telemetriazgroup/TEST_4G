@@ -67,36 +67,100 @@ PGET_FIELDS: list[tuple[int, str, str, str]] = [
 
 # SET_… : enteros, se confirman en el campo PGet.
 SET_SPECS: dict[str, dict[str, Any]] = {
-    "SET_PPM_SP": {"label": "Setpoint de etileno", "unit": "ppm", "min": 0, "max": 1000, "pget": 13},
-    "SET_PPM_EMAX": {"label": "Error máximo de etileno", "unit": "ppm", "min": 0, "max": 1000, "pget": 14},
-    "SET_PPM_EMIN": {"label": "Error mínimo de etileno", "unit": "ppm", "min": 0, "max": 1000, "pget": 15},
-    "SET_PPM_TMAX": {"label": "Tiempo máximo de inyección", "unit": "s", "min": 0, "max": 60000, "pget": 22},
-    "SET_PPM_TMIN": {"label": "Tiempo mínimo de inyección", "unit": "s", "min": 0, "max": 60000, "pget": 23},
-    "SET_PPM_TINYECCION": {"label": "Ciclo entre inyecciones", "unit": "s", "min": 0, "max": 254, "pget": 25},
-    "SET_PPM_TMUESTRAS": {"label": "Muestras del sensor", "unit": "", "min": 0, "max": 100, "pget": 39},
-    "SET_PPM_HDURATION": {"label": "Duración de maduración, horas", "unit": "h", "min": 0, "max": 254, "pget": 17},
-    "SET_PPM_MDURATION": {"label": "Duración de maduración, minutos", "unit": "min", "min": 0, "max": 59, "pget": 18},
-    "SET_HUM_SP": {"label": "Setpoint de humedad", "unit": "%", "min": 0, "max": 100, "pget": 30},
-    "SET_HUM_EMAX": {"label": "Error máximo de humedad", "unit": "%", "min": 0, "max": 100, "pget": 26},
-    "SET_HUM_EMIN": {"label": "Error mínimo de humedad", "unit": "%", "min": 0, "max": 100, "pget": 27},
-    "SET_HUM_TMAX": {"label": "Tiempo máximo de agua", "unit": "s", "min": 0, "max": 254, "pget": 31},
-    "SET_HUM_TMIN": {"label": "Tiempo mínimo de agua", "unit": "s", "min": 0, "max": 254, "pget": 32},
-    "SET_HUM_REPOSO": {"label": "Reposo entre humidificaciones", "unit": "s", "min": 0, "max": 254, "pget": 29},
-    "SET_HUM_VENTANA": {"label": "Purga de aire", "unit": "s", "min": 1, "max": 254, "pget": 33},
+    "SET_PPM_SP": {"mode": "etileno", "label": "Setpoint de etileno", "does": "Fija el setpoint de etileno. Se aplica en el siguiente ciclo de inyección.", "unit": "ppm", "min": 0, "max": 1000, "default": 150, "pget": 13},
+    "SET_PPM_EMAX": {"mode": "etileno", "label": "Error máximo de etileno", "does": "Desde este error se inyecta el tiempo máximo.", "unit": "ppm", "min": 0, "max": 1000, "default": 40, "pget": 14},
+    "SET_PPM_EMIN": {"mode": "etileno", "label": "Error mínimo de etileno", "does": "Por debajo de este error no se inyecta.", "unit": "ppm", "min": 0, "max": 1000, "default": 2, "pget": 15},
+    "SET_PPM_TMAX": {"mode": "etileno", "label": "Tiempo máximo de inyección", "does": "Tiempo de inyección, en segundos, cuando el error llega a EMAX.", "unit": "s", "min": 0, "max": 60000, "default": 10, "pget": 22},
+    "SET_PPM_TMIN": {"mode": "etileno", "label": "Tiempo mínimo de inyección", "does": "Tiempo de inyección, en segundos, cuando el error está en EMIN.", "unit": "s", "min": 0, "max": 60000, "default": 1, "pget": 23},
+    "SET_PPM_TINYECCION": {"mode": "etileno", "label": "Ciclo entre inyecciones", "does": "Ciclo entre inyecciones: el equipo mide y decide. El tiempo de inyección no lo supera.", "unit": "s", "min": 0, "max": 254, "default": 90, "pget": 25},
+    "SET_PPM_TMUESTRAS": {"mode": "etileno", "label": "Muestras del sensor", "does": "Muestras del sensor de etileno por lectura.", "unit": "", "min": 0, "max": 100, "default": 10, "pget": 39},
+    "SET_PPM_HDURATION": {"mode": "etileno", "label": "Duración de maduración, horas", "does": "Duración de la maduración, en horas.", "unit": "h", "min": 0, "max": 254, "default": 48, "pget": 17},
+    "SET_PPM_MDURATION": {"mode": "etileno", "label": "Duración de maduración, minutos", "does": "Duración de la maduración, en minutos.", "unit": "min", "min": 0, "max": 59, "default": 0, "pget": 18},
+    "SET_HUM_SP": {"mode": "humedad", "label": "Setpoint de humedad", "does": "Cambia el setpoint de humedad del madurador. El del reefer se escribe con TW(4,valor,100).", "unit": "%", "min": 0, "max": 100, "default": 90, "pget": 30},
+    "SET_HUM_EMAX": {"mode": "humedad", "label": "Error máximo de humedad", "does": "Error máximo de humedad.", "unit": "%", "min": 0, "max": 100, "default": 30, "pget": 26},
+    "SET_HUM_EMIN": {"mode": "humedad", "label": "Error mínimo de humedad", "does": "Error mínimo de humedad.", "unit": "%", "min": 0, "max": 100, "default": 3, "pget": 27},
+    "SET_HUM_TMAX": {"mode": "humedad", "label": "Tiempo máximo de agua", "does": "Tiempo de agua, en segundos, con error máximo.", "unit": "s", "min": 0, "max": 254, "default": 15, "pget": 31},
+    "SET_HUM_TMIN": {"mode": "humedad", "label": "Tiempo mínimo de agua", "does": "Tiempo de agua, en segundos, con error mínimo.", "unit": "s", "min": 0, "max": 254, "default": 5, "pget": 32},
+    "SET_HUM_REPOSO": {"mode": "humedad", "label": "Reposo entre humidificaciones", "does": "Espera entre ciclos de humidificación.", "unit": "s", "min": 0, "max": 254, "default": 40, "pget": 29},
+    "SET_HUM_VENTANA": {"mode": "humedad", "label": "Purga de aire", "does": "Purga de aire después de cortar el agua.", "unit": "s", "min": 1, "max": 254, "default": 2, "pget": 33},
 }
 
 OP_SPECS: dict[str, dict[str, Any]] = {
-    "GET_DATA": {"label": "Pedir trama PGet", "ack": ("SOLICITANDO DATOS",), "confirm": "pget"},
-    "GET_MP5000": {"label": "Leer el reefer", "ack": ("INIANDO LECTURA MP5000", "INICIANDO LECTURA MP5000"), "confirm": "ack"},
-    "RIPENER_RUN": {"label": "Iniciar maduración", "ack": ("RIPENER RUN", "ACTIVANDO RIPENER"), "confirm": "ack"},
-    "RIPENER_PAUSE": {"label": "Pausar maduración", "ack": ("RIPENER PAUSE", "PAUSANDO RIPENER"), "confirm": "ack"},
-    "RIPENER_STOP": {"label": "Detener maduración", "ack": ("RIPENER STOP", "STOP RIPENER"), "confirm": "ack"},
-    "HUMEDAD_RUN": {"label": "Activar humidificación", "ack": ("HUMEDAD RUN", "ACTIVANDO HUMEDAD"), "confirm": "ack"},
-    "HUMEDAD_STOP": {"label": "Detener humidificación", "ack": ("HUMEDAD STOP", "DESACTIVANDO HUMEDAD"), "confirm": "ack"},
-    "RUN_PLANT": {"label": "Encender el reefer", "ack": ("RUN PLANT", "ENCENDIENDO PLANTA"), "confirm": "ack"},
-    "STOP_PLANT": {"label": "Apagar el reefer", "ack": ("STOP PLANT", "PARANDO PLANTA"), "confirm": "ack"},
-    "VENTILACION": {"label": "Modo ventilación", "ack": ("VENTILACION OK", "MODO VENTILACION"), "confirm": "ack"},
+    "GET_DATA": {"mode": "identificacion", "label": "Pedir trama PGet", "does": "Publica la trama PGet en ese momento.", "ack": ("SOLICITANDO DATOS",), "confirm": "pget", "writes_reefer": False},
+    "GET_MP5000": {"mode": "identificacion", "label": "Leer el reefer", "does": "Fuerza una lectura completa del reefer.", "ack": ("INIANDO LECTURA MP5000", "INICIANDO LECTURA MP5000"), "confirm": "ack", "writes_reefer": False},
+    "RIPENER_RUN": {"mode": "operacion", "label": "Iniciar maduración", "does": "Activa el ripener y fija en el reefer humedad ON, setpoint de humedad, AFAM+ y setpoint de CO2.", "ack": ("RIPENER RUN", "ACTIVANDO RIPENER"), "confirm": "ack", "writes_reefer": True, "reefer": "TW 8=1, 4=Hum_SP, 9=2, 3=CO2_SP"},
+    "RIPENER_PAUSE": {"mode": "operacion", "label": "Pausar maduración", "does": "Pausa la maduración y conserva el contador.", "ack": ("RIPENER PAUSE", "PAUSANDO RIPENER"), "confirm": "ack", "writes_reefer": False},
+    "RIPENER_STOP": {"mode": "operacion", "label": "Detener maduración", "does": "Detiene la maduración y pone el contador en 0.", "ack": ("RIPENER STOP", "STOP RIPENER"), "confirm": "ack", "writes_reefer": False},
+    "HUMEDAD_RUN": {"mode": "operacion", "label": "Activar humidificación", "does": "Activa la humidificación y el modo humedad del reefer.", "ack": ("HUMEDAD RUN", "ACTIVANDO HUMEDAD"), "confirm": "ack", "writes_reefer": True, "reefer": "TW 8=1, 4=Hum_SP"},
+    "HUMEDAD_STOP": {"mode": "operacion", "label": "Detener humidificación", "does": "Corta el agua y deja el aire la ventana.", "ack": ("HUMEDAD STOP", "DESACTIVANDO HUMEDAD"), "confirm": "ack", "writes_reefer": True, "reefer": "TW 8=0"},
+    "RUN_PLANT": {"mode": "operacion", "label": "Encender el reefer", "does": "Enciende el reefer y detiene el ripener. Si la maduración debe seguir, enviar después RIPENER_RUN.", "ack": ("RUN PLANT", "ENCENDIENDO PLANTA"), "confirm": "ack", "writes_reefer": True, "reefer": "TW 30=1"},
+    "STOP_PLANT": {"mode": "operacion", "label": "Apagar el reefer", "does": "Apaga el reefer, el ripener y la humidificación.", "ack": ("STOP PLANT", "PARANDO PLANTA"), "confirm": "ack", "writes_reefer": True, "reefer": "TW 30=9999"},
+    "VENTILACION": {"mode": "operacion", "label": "Modo ventilación", "does": "Pone AFAM con renovación de 220 cmh y detiene el ripener.", "ack": ("VENTILACION OK", "MODO VENTILACION"), "confirm": "ack", "writes_reefer": True, "reefer": "TW 9=1, 5=220"},
 }
+
+TW_INDEXES: list[dict[str, Any]] = [
+    {"idx": 0, "name": "Setpoint de temperatura", "div": 100, "unit": "°C"},
+    {"idx": 1, "name": "Fin de descongelamiento", "div": 100, "unit": "°C"},
+    {"idx": 2, "name": "Setpoint de O2", "div": 100, "unit": "%"},
+    {"idx": 3, "name": "Setpoint de CO2", "div": 100, "unit": "%", "needs": "TW(9,2,1) antes"},
+    {"idx": 4, "name": "Setpoint de humedad", "div": 100, "unit": "%"},
+    {"idx": 5, "name": "Renovación de aire", "div": 1, "unit": "cmh"},
+    {"idx": 6, "name": "Intervalo de descongelamiento", "div": 1, "unit": "s"},
+    {"idx": 8, "name": "Modo humedad", "div": 1, "unit": "0=OFF, 1=ON"},
+    {"idx": 9, "name": "Modo renovación de aire", "div": 1, "unit": "0=NONE, 1=AFAM, 2=AFAM+"},
+    {"idx": 10, "name": "Modo de control", "div": 1, "unit": ""},
+    {"idx": 11, "name": "Retardo de renovación de aire", "div": 1, "unit": "s"},
+    {"idx": 23, "name": "Condensador enfriado por agua", "div": 1, "unit": "0=OFF, 1=ON"},
+    {"idx": 26, "name": "Reconocer alarma", "div": 1, "unit": "nº"},
+    {"idx": 29, "name": "Encender / apagar", "div": 1, "unit": "0=OFF, 1=ON"},
+    {"idx": 30, "name": "Pausa / detener maquinaria", "div": 1, "unit": "s"},
+    {"idx": 35, "name": "Setpoint de humedad rhCtrl", "div": 100, "unit": "%"},
+]
+
+MODES: list[dict[str, Any]] = [
+    {
+        "id": "identificacion",
+        "label": "Identificación y consulta",
+        "format": "<DIR>_GET_DATA  ·  <DIR>_GET_MP5000  ·  <DIR>_SET_DIR>NOMBRE*",
+        "how": "GET_DATA pide el PGet. GET_MP5000 lee el reefer. SET_DIR cambia el nombre y lo guarda en EEPROM.",
+    },
+    {
+        "id": "etileno",
+        "label": "Etileno · SET_PPM_…",
+        "format": "<DIR>_SET_PPM_…>entero*",
+        "how": "El valor va entre > y *, solo enteros. No hay respuesta: se confirma en el siguiente PGet. Un SET por mensaje.",
+    },
+    {
+        "id": "humedad",
+        "label": "Humedad · SET_HUM_…",
+        "format": "<DIR>_SET_HUM_…>entero*",
+        "how": "Misma forma que el etileno. SET_HUM_SP solo cambia el setpoint del madurador.",
+    },
+    {
+        "id": "operacion",
+        "label": "Operación",
+        "format": "<DIR>_RIPENER_RUN  ·  HUMEDAD_…  ·  RUN_PLANT  ·  STOP_PLANT  ·  VENTILACION",
+        "how": "Arrancan o detienen procesos. Los que escriben al reefer pausan el ciclo hasta PASOS REANUDADOS.",
+    },
+    {
+        "id": "rele",
+        "label": "Relé · RELE(n,t)",
+        "format": "<DIR>_RELE(n,t)",
+        "how": "Enciende el relé n (1 etileno, 2 aire, 3 agua) durante t segundos. t = 0 da un pulso corto.",
+    },
+    {
+        "id": "reefer",
+        "label": "Reefer · TW(índice,valor,divisor)",
+        "format": "<DIR>_TW(i,v,d),TW(i,v,d),",
+        "how": "Hasta 10 escrituras en un mensaje, cada una terminada en ), . Si hay temperatura, TW(0,…) va primero. El CO2 exige TW(9,2,1) antes.",
+    },
+    {
+        "id": "trama_write",
+        "label": "Reefer · Trama_Write",
+        "format": "<DIR>_Trama_Write(índice,valor,divisor)",
+        "how": "Escribe un solo parámetro al reefer de inmediato. Responde Comando_Aceptado. No aplica las reglas de TW.",
+    },
+]
 
 # RESET y CONFIG? reinician el equipo. No se ofrecen ni se envían.
 BLOCKED = {"RESET", "CONFIG", "CONFIG?"}
@@ -396,33 +460,152 @@ def pget_rows(pget: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     return rows
 
 
+def _set_row(cmd: str, spec: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
+    key = next(k for i, k, _n, _u in PGET_FIELDS if i == spec["pget"])
+    return {
+        "cmd": cmd,
+        "mode": spec["mode"],
+        "label": spec["label"],
+        "does": spec["does"],
+        "unit": spec["unit"],
+        "min": spec["min"],
+        "max": spec["max"],
+        "default": spec.get("default"),
+        "pget": spec["pget"],
+        "current": state.get(key),
+        "example": f"MAD001_{cmd}>{spec.get('default', spec['min'])}*",
+        "api": {"cmd": cmd, "value": spec.get("default", spec["min"])},
+    }
+
+
+def _op_row(cmd: str, spec: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "cmd": cmd,
+        "mode": spec["mode"],
+        "label": spec["label"],
+        "does": spec["does"],
+        "writes_reefer": bool(spec.get("writes_reefer")),
+        "reefer": spec.get("reefer"),
+        "ack": list(spec["ack"]),
+        "example": f"MAD001_{cmd}",
+        "api": {"cmd": cmd},
+    }
+
+
+def operating_mode(pget: dict[str, Any] | None = None) -> dict[str, Any]:
+    state = pget or {}
+    ripener = state.get("ppm_enable")
+    humedad = state.get("hum_enable")
+    planta = state.get("tk_state")
+    return {
+        "ripener": None if ripener is None else bool(int(float(ripener))),
+        "humedad": None if humedad is None else bool(int(float(humedad))),
+        "reefer": None if planta is None else bool(int(float(planta))),
+        "ppm_enable": ripener,
+        "hum_enable": humedad,
+        "tk_state": planta,
+        "s_humedad": state.get("s_humedad"),
+        "rele1": state.get("rele1"),
+        "rele2": state.get("rele2"),
+        "rele3": state.get("rele3"),
+    }
+
+
 def catalog(pget: dict[str, Any] | None = None) -> dict[str, Any]:
     state = pget or {}
-    sets = []
-    for cmd, spec in SET_SPECS.items():
-        key = next(k for i, k, _n, _u in PGET_FIELDS if i == spec["pget"])
-        sets.append({
-            "cmd": cmd,
-            "label": spec["label"],
-            "unit": spec["unit"],
-            "min": spec["min"],
-            "max": spec["max"],
-            "pget": spec["pget"],
-            "current": state.get(key),
-        })
-    ops = [{"cmd": cmd, "label": spec["label"]} for cmd, spec in OP_SPECS.items()]
+    sets = [_set_row(cmd, spec, state) for cmd, spec in SET_SPECS.items()]
+    ops = [_op_row(cmd, spec) for cmd, spec in OP_SPECS.items()]
+    modes = []
+    for mode in MODES:
+        row = dict(mode)
+        if mode["id"] in {"etileno", "humedad"}:
+            row["commands"] = [item for item in sets if item["mode"] == mode["id"]]
+        elif mode["id"] in {"identificacion", "operacion"}:
+            row["commands"] = [item for item in ops if item["mode"] == mode["id"]]
+            if mode["id"] == "identificacion":
+                row["commands"].append({
+                    "cmd": "SET_DIR",
+                    "mode": "identificacion",
+                    "label": "Cambiar nombre del equipo",
+                    "does": "Cambia el nombre y lo guarda en EEPROM. Máximo 29 caracteres: letras, números, _ o -.",
+                    "example": "MAD001_SET_DIR>MAD002*",
+                    "api": {"cmd": "SET_DIR", "value": "MAD002"},
+                })
+        elif mode["id"] == "rele":
+            row["commands"] = [{
+                "cmd": "RELE",
+                "mode": "rele",
+                "label": "Relé temporizado",
+                "does": "Enciende el relé n durante t segundos. Relé 1 etileno, 2 aire, 3 agua.",
+                "example": "MAD001_RELE(1,3)",
+                "api": {"cmd": "RELE", "n": 1, "t": 3},
+            }]
+        elif mode["id"] == "reefer":
+            row["commands"] = [{
+                "cmd": "TW",
+                "mode": "reefer",
+                "label": "Lote de escrituras al reefer",
+                "does": "Envía hasta 10 cambios al reefer, uno cada 2 s. El equipo pausa el ciclo mientras escribe.",
+                "example": "MAD001_TW(0,18,100),TW(9,2,1),TW(3,5,100),TW(8,1,1),TW(4,90,100),",
+                "api": {
+                    "cmd": "TW",
+                    "writes": [
+                        {"idx": 0, "value": 18, "div": 100},
+                        {"idx": 9, "value": 2, "div": 1},
+                        {"idx": 3, "value": 5, "div": 100},
+                        {"idx": 8, "value": 1, "div": 1},
+                        {"idx": 4, "value": 90, "div": 100},
+                    ],
+                },
+            }]
+        elif mode["id"] == "trama_write":
+            row["commands"] = [{
+                "cmd": "Trama_Write",
+                "mode": "trama_write",
+                "label": "Un parámetro al reefer",
+                "does": "Escribe un parámetro al reefer de inmediato y responde Comando_Aceptado.",
+                "example": "MAD001_Trama_Write(0,8,100)",
+                "api": {"cmd": "Trama_Write", "writes": [{"idx": 0, "value": 8, "div": 100}]},
+            }]
+        modes.append(row)
     return {
         "format": "<DIR_DEVICE>_<COMANDO>",
         "window": "Server_Get",
         "window_s": WINDOW_S,
         "gap_s": GAP_S,
+        "modes": modes,
         "set": sets,
         "ops": ops,
-        "rele": {"cmd": "RELE", "n": [1, 2, 3], "t": "0..65535"},
-        "tw": {"cmd": "TW", "max": 10, "temp_first": True, "co2_needs_afam": True},
-        "trama_write": {"cmd": "Trama_Write"},
-        "set_dir": {"cmd": "SET_DIR"},
+        "rele": {
+            "cmd": "RELE",
+            "n": [1, 2, 3],
+            "t": "0..65535",
+            "does": "Relé 1 etileno, 2 aire del humidificador, 3 agua. RELE(3,t) abre solo el agua.",
+        },
+        "tw": {
+            "cmd": "TW",
+            "max": 10,
+            "temp_first": True,
+            "co2_needs_afam": True,
+            "indexes": TW_INDEXES,
+            "example": "MAD001_TW(0,18,100),TW(9,2,1),TW(3,5,100),TW(8,1,1),TW(4,90,100),",
+        },
+        "trama_write": {"cmd": "Trama_Write", "example": "MAD001_Trama_Write(0,8,100)"},
+        "set_dir": {"cmd": "SET_DIR", "example": "MAD001_SET_DIR>MAD002*"},
         "blocked": sorted(BLOCKED),
         "pget": state,
         "fields": pget_rows(state),
+        "operating": operating_mode(state),
+        "arrival": {
+            "method": "POST",
+            "path": "/api/madurador/command",
+            "example": {
+                "imei": "d4ad20e01194",
+                "dir": "ASEPTIC003",
+                "cmd": "SET_PPM_SP",
+                "value": 150,
+            },
+            "wire": "ASEPTIC003_SET_PPM_SP>150*",
+            "does": "Queda en cola y, tras el Server_Get de ese equipo, sale ASEPTIC003_SET_PPM_SP>150*. El setpoint de etileno pasa a 150 ppm y se confirma en el campo 13 del PGet.",
+        },
     }

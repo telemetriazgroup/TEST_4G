@@ -93,6 +93,12 @@ def test_operation_ack_and_window():
     assert not names_collide("ASEPTIC001", "ASEPTIC002")
     cat = catalog(parse_pget(PGET))
     assert cat["set"][0]["current"] == 150
+    assert [mode["id"] for mode in cat["modes"]] == [
+        "identificacion", "etileno", "humedad", "operacion", "rele", "reefer", "trama_write",
+    ]
+    assert cat["modes"][1]["format"] == "<DIR>_SET_PPM_…>entero*"
+    assert cat["operating"]["ripener"] is True
+    assert cat["arrival"]["wire"] == "ASEPTIC003_SET_PPM_SP>150*"
     assert "RESET" in cat["blocked"]
     rows = pget_rows(parse_pget(PGET))
     assert len(rows) == 44

@@ -3536,7 +3536,7 @@
       if (activeTab === "datos") loadDatos(true).catch(() => {});
   }, 5000);
 
-  const madState = { devices: [], ordenCmd: "" };
+  const madState = { devices: [], ordenCmd: "", catalog: null };
 
   function madKey(dev) {
     return (dev && (dev.imei || dev.dir || dev.addr)) || "";
@@ -3617,6 +3617,167 @@
     ctx.fillText(String(min), 2, h - 20);
   }
 
+  function madOnOff(flag, onText, offText) {
+    if (flag === null || flag === undefined) return "sin dato";
+    return flag ? onText : offText;
+  }
+
+  function renderOrdModeNow(dev, cat) {
+    const box = document.getElementById("ordModeNow");
+    if (!box) return;
+    const op = (cat && cat.operating) || {};
+    const pget = (dev && dev.pget) || (cat && cat.pget) || {};
+    box.innerHTML = [
+      ["Ripener", madOnOff(op.ripener, "activo", "detenido")],
+      ["Humedad", madOnOff(op.humedad, "activa", "detenida")],
+      ["Reefer", madOnOff(op.reefer, "encendido", "apagado")],
+      ["Etileno", `${pget.ppm_now ?? "—"} ppm`],
+    ].map(([k, v]) => `<div class="status-kpi"><span class="k">${k}</span><span class="v">${v}</span></div>`).join("");
+  }
+
+  function fillOrdModes(cat, keep) {
+    const modeSel = document.getElementById("ordMode");
+    if (!modeSel) return;
+    const prev = keep ? modeSel.value : "";
+    modeSel.innerHTML = "";
+    (cat.modes || []).forEach((mode) => {
+      const opt = document.createElement("option");
+      opt.value = mode.id;
+      opt.textContent = mode.label;
+      modeSel.appendChild(opt);
+    });
+    if (prev && [...modeSel.options].some((o) => o.value === prev)) modeSel.value = prev;
+  }
+
+  function currentOrdMode() {
+    const cat = madState.catalog || {};
+    const id = document.getElementById("ordMode") && document.getElementById("ordMode").value;
+    return (cat.modes || []).find((mode) => mode.id === id) || (cat.modes || [])[0] || null;
+  }
+
+  function fillOrdCommands(keep) {
+    const cmdSel = document.getElementById("ordCmd");
+    const mode = currentOrdMode();
+    if (!cmdSel || !mode) return;
+    const prev = keep ? cmdSel.value : "";
+    cmdSel.innerHTML = "";
+    (mode.commands || []).forEach((row) => {
+      const opt = document.createElement("option");
+      opt.value = row.cmd;
+      opt.textContent = `${row.cmd} · ${row.label || ""}`;
+      cmdSel.appendChild(opt);
+    });
+    if (prev && [...cmdSel.options].some((o) => o.value === prev)) cmdSel.value = prev;
+  }
+
+  function fillTwIndexes() {
+    const sel = document.getElementById("ordTwIdx");
+    const cat = madState.catalog || {};
+    if (!sel || sel.options.length) return;
+    ((cat.tw && cat.tw.indexes) || []).forEach((row) => {
+      const opt = document.createElement("option");
+      opt.value = String(row.idx);
+      opt.textContent = `${row.idx} · ${row.name}`;
+      opt.dataset.div = String(row.div || 1);
+      sel.appendChild(opt);
+    });
+  }
+
+  function showOrdField(id, on) {
+    const el = document.getElementById(id);
+    if (el) el.hidden = !on;
+  }
+
+  function selectedOrdCommand() {
+    const mode = currentOrdMode();
+    const cmd = document.getElementById("ordCmd") && document.getElementById("ordCmd").value;
+    return ((mode && mode.commands) || []).find((row) => row.cmd === cmd) || null;
+  }
+
+  function syncOrdFields() {
+    const mode = currentOrdMode();
+    const spec = selectedOrdCommand();
+    const id = mode && mode.id;
+    showOrdField("ordValueWrap", id === "etileno" || id === "humedad");
+    showOrdField("ordDirWrap", spec && spec.cmd === "SET_DIR");
+    showOrdField("ordReleNWrap", id === "rele");
+    showOrdField("ordReleTWrap", id === "rele");
+    showOrdField("ordTwIdxWrap", id === "reefer" || id === "trama_write");
+    showOrdField("ordTwValWrap", id === "reefer" || id === "trama_write");
+    showOrdField("ordTwDivWrap", id === "reefer" || id === "trama_write");
+    const how = document.getElementById("ordHow");
+    const does = document.getElementById("ordDoes");
+    if (how) how.textContent = (mode && mode.how) || "";
+    if (does) {
+      const extra = spec && spec.current !== undefined && spec.current !== null ? ` Ahora: ${spec.current}${spec.unit ? " " + spec.unit : ""}.` : "";
+      does.textContent = spec ? `${spec.does || spec.label || ""}${extra}` : "—";
+    }
+    const valueEl = document.getElementById("ordValue");
+    if (valueEl && spec && spec.default !== undefined && valueEl.value === "") valueEl.value = spec.default;
+    const twIdx = document.getElementById("ordTwIdx");
+    const twDiv = document.getElementById("ordTwDiv");
+    if (twIdx && twDiv && twIdx.selectedOptions[0]) twDiv.value = twIdx.selectedOptions[0].dataset.div || "1";
+    previewOrden();
+  }
+
+  function ordenBody(dev) {
+    const spec = selectedOrdCommand();
+    const mode = currentOrdMode();
+    const body = { imei: dev.imei, dir: dev.dir, addr: dev.addr, cmd: spec && spec.cmd };
+    if (!spec || !mode) return body;
+    if (mode.id === "etileno" || mode.id === "humedad") {
+      const valueEl = document.getElementById("ordValue");
+      if (valueEl && valueEl.value !== "") body.value = Number(valueEl.value);
+    } else if (spec.cmd === "SET_DIR") {
+      body.value = (document.getElementById("ordDirValue") || {}).value || "";
+    } else if (mode.id === "rele") {
+      body.n = Number((document.getElementById("ordReleN") || {}).value || 1);
+      body.t = Number((document.getElementById("ordReleT") || {}).value || 0);
+    } else if (mode.id === "reefer" || mode.id === "trama_write") {
+      body.cmd = mode.id === "reefer" ? "TW" : "Trama_Write";
+      body.writes = [{
+        idx: Number((document.getElementById("ordTwIdx") || {}).value || 0),
+        value: Number((document.getElementById("ordTwVal") || {}).value || 0),
+        div: Number((document.getElementById("ordTwDiv") || {}).value || 1),
+      }];
+    }
+    return body;
+  }
+
+  function localWire(dev, body) {
+    const dir = (dev && dev.dir) || "MAD001";
+    const cmd = body.cmd || "";
+    if (cmd.startsWith("SET_PPM_") || cmd.startsWith("SET_HUM_")) return `${dir}_${cmd}>${body.value}*`;
+    if (cmd === "SET_DIR") return `${dir}_SET_DIR>${body.value}*`;
+    if (cmd === "RELE") return `${dir}_RELE(${body.n},${body.t})`;
+    if (cmd === "TW" || cmd === "Trama_Write") {
+      const row = (body.writes || [])[0] || {};
+      if (cmd === "Trama_Write") return `${dir}_Trama_Write(${row.idx},${row.value},${row.div})`;
+      return `${dir}_TW(${row.idx},${row.value},${row.div}),`;
+    }
+    return `${dir}_${cmd}`;
+  }
+
+  function previewOrden() {
+    const preview = document.getElementById("ordPreview");
+    const jsonBox = document.getElementById("ordArrivalJson");
+    const doesBox = document.getElementById("ordArrivalDoes");
+    const dev = selectedMad(document.getElementById("ordDevice"));
+    const spec = selectedOrdCommand();
+    if (!preview) return;
+    if (!dev || !spec) {
+      preview.textContent = "Elige un equipo y un modo de armado.";
+      return;
+    }
+    const body = ordenBody(dev);
+    const wire = localWire(dev, body);
+    preview.textContent = wire;
+    if (jsonBox) jsonBox.textContent = JSON.stringify(body, null, 2);
+    if (doesBox) {
+      doesBox.textContent = `Esa orden arma ${wire}. ${spec.does || spec.label || ""} Sale cuando el equipo publica Server_Get.`;
+    }
+  }
+
   async function loadOrdenes(keep) {
     const meta = document.getElementById("ordMeta");
     try {
@@ -3626,19 +3787,12 @@
       const dev = selectedMad(sel);
       const catQ = dev ? `?imei=${encodeURIComponent(dev.imei || "")}&dir=${encodeURIComponent(dev.dir || "")}` : "";
       const cat = await fetch(`${API}/api/madurador/catalog${catQ}`).then((r) => r.json());
-      const cmdSel = document.getElementById("ordCmd");
-      if (cmdSel && (!keep || !cmdSel.options.length)) {
-        const prev = cmdSel.value;
-        cmdSel.innerHTML = "";
-        [...(cat.set || []), ...(cat.ops || []), { cmd: "RELE", label: "Relé" }, { cmd: "GET_DATA", label: "Pedir PGet" }].forEach((row) => {
-          if ([...cmdSel.options].some((o) => o.value === row.cmd)) return;
-          const opt = document.createElement("option");
-          opt.value = row.cmd;
-          opt.textContent = `${row.cmd} · ${row.label || ""}`;
-          cmdSel.appendChild(opt);
-        });
-        if (prev) cmdSel.value = prev;
-      }
+      madState.catalog = cat;
+      fillOrdModes(cat, keep);
+      fillOrdCommands(keep);
+      fillTwIndexes();
+      renderOrdModeNow(dev, cat);
+      syncOrdFields();
       const sentQ = new URLSearchParams({ limit: "80" });
       if (dev && dev.imei) sentQ.set("imei", dev.imei);
       else if (dev && dev.dir) sentQ.set("dir", dev.dir);
@@ -3653,7 +3807,7 @@
           <td>${row.imei || "—"}</td>
           <td>${row.wire || "—"}</td>
           <td>${row.status || "—"}</td>
-          <td>${row.reason || row.label || "—"}</td>
+          <td>${row.label || row.reason || "—"}</td>
         </tr>`).join("");
       }
       if (empty) empty.classList.toggle("show", items.length === 0);
@@ -3713,11 +3867,36 @@
   }
 
   const btnRefreshOrdenes = document.getElementById("btnRefreshOrdenes");
-  if (btnRefreshOrdenes) btnRefreshOrdenes.addEventListener("click", () => loadOrdenes());
+  if (btnRefreshOrdenes) btnRefreshOrdenes.addEventListener("click", () => loadOrdenes(true));
   const btnRefreshDatos = document.getElementById("btnRefreshDatos");
   if (btnRefreshDatos) btnRefreshDatos.addEventListener("click", () => loadDatos());
   const ordDevice = document.getElementById("ordDevice");
   if (ordDevice) ordDevice.addEventListener("change", () => loadOrdenes());
+  const ordMode = document.getElementById("ordMode");
+  if (ordMode) {
+    ordMode.addEventListener("change", () => {
+      fillOrdCommands(false);
+      const valueEl = document.getElementById("ordValue");
+      if (valueEl) valueEl.value = "";
+      syncOrdFields();
+    });
+  }
+  const ordCmd = document.getElementById("ordCmd");
+  if (ordCmd) {
+    ordCmd.addEventListener("change", () => {
+      const valueEl = document.getElementById("ordValue");
+      if (valueEl) valueEl.value = "";
+      syncOrdFields();
+    });
+  }
+  ["ordValue", "ordDirValue", "ordReleN", "ordReleT", "ordTwIdx", "ordTwVal", "ordTwDiv"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener("input", previewOrden);
+    if (el) el.addEventListener("change", () => {
+      if (id === "ordTwIdx") syncOrdFields();
+      else previewOrden();
+    });
+  });
   const datDevice = document.getElementById("datDevice");
   if (datDevice) datDevice.addEventListener("change", () => loadDatos());
   const btnSendOrden = document.getElementById("btnSendOrden");
@@ -3725,18 +3904,12 @@
     btnSendOrden.addEventListener("click", async () => {
       const meta = document.getElementById("ordMeta");
       const dev = selectedMad(document.getElementById("ordDevice"));
-      const cmd = document.getElementById("ordCmd") && document.getElementById("ordCmd").value;
-      const valueEl = document.getElementById("ordValue");
-      if (!dev || !cmd) {
-        if (meta) meta.textContent = "Elige equipo y comando";
+      const spec = selectedOrdCommand();
+      if (!dev || !spec) {
+        if (meta) meta.textContent = "Elige equipo, modo y comando";
         return;
       }
-      const body = { imei: dev.imei, dir: dev.dir, addr: dev.addr, cmd };
-      if (cmd.startsWith("SET_") && valueEl && valueEl.value !== "") body.value = Number(valueEl.value);
-      if (cmd === "RELE") {
-        body.n = 1;
-        body.t = valueEl && valueEl.value !== "" ? Number(valueEl.value) : 1;
-      }
+      const body = ordenBody(dev);
       try {
         const r = await fetch(`${API}/api/madurador/command`, {
           method: "POST",
@@ -3745,7 +3918,7 @@
         });
         const data = await r.json();
         if (!r.ok) throw new Error(data.detail || "no se pudo encolar");
-        if (meta) meta.textContent = `Encolada ${((data.items || [])[0] || {}).wire || cmd}`;
+        if (meta) meta.textContent = `Encolada ${((data.items || [])[0] || {}).wire || spec.cmd}`;
         await loadOrdenes(true);
       } catch (e) {
         if (meta) meta.textContent = String(e);
