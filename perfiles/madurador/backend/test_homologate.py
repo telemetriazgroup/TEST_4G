@@ -104,6 +104,12 @@ def test_pget_level_is_field_12():
     )
     assert pget_level(text) == 119.5
     assert pget_level("869387065279607PGet") is None
+    asm = FrameAssembler()
+    t0 = datetime(2026, 12, 23, 16, 35, 28, tzinfo=timezone.utc)
+    asm.push(t0, _semi("d02", D2), None)
+    asm.push(t0 + timedelta(seconds=2), _semi("d01", D1), None)
+    payload = asm.push(t0 + timedelta(seconds=8), text, pget_level(text))
+    assert payload["d3"] == "1 32516 1051 0 0 0 119.5"
 
 
 def test_level_guard_replaces_spike_with_slope():

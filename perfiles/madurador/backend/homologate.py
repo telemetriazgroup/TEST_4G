@@ -23,7 +23,7 @@ OP_ALARM = "82A706"
 OPS_STANDARD = (OP_SENSOR, OP_CONTROL, OP_ALARM)
 D0X_RE = re.compile(r"^d\d{2}$", re.IGNORECASE)
 PGET_RE = re.compile(r"PGet:([0-9eE.+\-,]+)")
-# Campo 12 de PGet (índice 11). Es el número que entra en d3.
+# Campo 12 de PGet (índice 11): PPM_Now. Es el número que entra en d3.
 LEVEL_INDEX = 11
 # Por encima de esto la muestra es basura. Los picos de ~900 caen aquí.
 LEVEL_MAX = 350.0
@@ -324,7 +324,7 @@ def payload_hash(payload: dict[str, Any]) -> str:
 
 
 def pget_level(text: str | None) -> float | None:
-    """Número de control dentro de PGet, o None si la trama no lo trae."""
+    """PPM_Now, campo 12 de la cadena PGet. None si la trama no lo trae."""
     match = PGET_RE.search(str(text or ""))
     if not match:
         return None
