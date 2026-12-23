@@ -382,6 +382,20 @@ def pget_confirms(job: dict[str, Any], pget: dict[str, Any] | None) -> bool:
     return False
 
 
+def pget_rows(pget: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    state = pget or {}
+    rows = []
+    for idx, key, name, unit in PGET_FIELDS:
+        rows.append({
+            "n": idx,
+            "key": key,
+            "name": name,
+            "unit": unit,
+            "value": state.get(key),
+        })
+    return rows
+
+
 def catalog(pget: dict[str, Any] | None = None) -> dict[str, Any]:
     state = pget or {}
     sets = []
@@ -410,4 +424,5 @@ def catalog(pget: dict[str, Any] | None = None) -> dict[str, Any]:
         "set_dir": {"cmd": "SET_DIR"},
         "blocked": sorted(BLOCKED),
         "pget": state,
+        "fields": pget_rows(state),
     }

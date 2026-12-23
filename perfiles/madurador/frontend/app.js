@@ -367,6 +367,8 @@
     panelReglas: document.getElementById("panelReglas"),
     panelConfig: document.getElementById("panelConfig"),
     panelControl: document.getElementById("panelControl"),
+    panelOrdenes: document.getElementById("panelOrdenes"),
+    panelDatos: document.getElementById("panelDatos"),
     cfgUrl: document.getElementById("cfgUrl"),
     cfgEnabled: document.getElementById("cfgEnabled"),
     cfgUnit: document.getElementById("cfgUnit"),
@@ -630,6 +632,8 @@
       if (els.panelReglas) els.panelReglas.classList.toggle("active", activeTab === "reglas");
       if (els.panelConfig) els.panelConfig.classList.toggle("active", activeTab === "config");
       if (els.panelControl) els.panelControl.classList.toggle("active", activeTab === "control");
+      if (els.panelOrdenes) els.panelOrdenes.classList.toggle("active", activeTab === "ordenes");
+      if (els.panelDatos) els.panelDatos.classList.toggle("active", activeTab === "datos");
       if (activeTab === "history") loadHistory();
       if (activeTab === "archive") loadArchiveTab();
       if (activeTab === "sent") loadSent();
@@ -638,6 +642,8 @@
       if (activeTab === "reglas") loadReglas();
       if (activeTab === "config") loadSettings();
       if (activeTab === "control") loadControl();
+      if (activeTab === "ordenes") loadOrdenes();
+      if (activeTab === "datos") loadDatos();
     });
   });
 
@@ -3526,5 +3532,224 @@
       if (activeTab === "control" && !controlDeep) {
         loadControl(true).catch((e) => { if (els.ctlMeta) els.ctlMeta.textContent = String(e); });
       }
+      if (activeTab === "ordenes") loadOrdenes(true).catch(() => {});
+      if (activeTab === "datos") loadDatos(true).catch(() => {});
   }, 5000);
+
+  const madState = { devices: [], ordenCmd: "" };
+
+  function madKey(dev) {
+    return (dev && (dev.imei || dev.dir || dev.addr)) || "";
+  }
+
+  function madLabel(dev) {
+    const dir = dev.dir || "sin nombre";
+    const imei = dev.imei || "sin IMEI";
+    return `${dir} · ${imei}`;
+  }
+
+  function fillMadSelect(sel, selected) {
+    if (!sel) return "";
+    const current = selected || sel.value;
+    sel.innerHTML = '<option value="">Elige un equipo</option>';
+    madState.devices.forEach((dev) => {
+      const opt = document.createElement("option");
+      opt.value = madKey(dev);
+      opt.textContent = madLabel(dev);
+      sel.appendChild(opt);
+    });
+    if (current && [...sel.options].some((o) => o.value === current)) sel.value = current;
+    else if (madState.devices[0]) sel.value = madKey(madState.devices[0]);
+    return sel.value;
+  }
+
+  function selectedMad(sel) {
+    const key = sel && sel.value;
+    return madState.devices.find((d) => madKey(d) === key) || null;
+  }
+
+  async function loadMadDevices() {
+    const r = await fetch(`${API}/api/madurador/devices`);
+    const data = await r.json();
+    madState.devices = data.devices || [];
+    return madState.devices;
+  }
+
+  function drawSeries(canvas, points, key, color) {
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = "#f7fafc";
+    ctx.fillRect(0, 0, w, h);
+    const vals = points.map((p) => Number(p[key])).filter((n) => Number.isFinite(n));
+    if (!vals.length) {
+      ctx.fillStyle = "#5a6a7d";
+      ctx.font = "12px sans-serif";
+      ctx.fillText("Sin muestras", 12, 24);
+      return;
+    }
+    const min = Math.min(...vals);
+    const max = Math.max(...vals);
+    const span = max - min || 1;
+    ctx.strokeStyle = "#d5dee8";
+    ctx.beginPath();
+    ctx.moveTo(28, 8);
+    ctx.lineTo(28, h - 18);
+    ctx.lineTo(w - 8, h - 18);
+    ctx.stroke();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    points.forEach((p, i) => {
+      const n = Number(p[key]);
+      if (!Number.isFinite(n)) return;
+      const x = 28 + (i / Math.max(points.length - 1, 1)) * (w - 40);
+      const y = 10 + (1 - (n - min) / span) * (h - 32);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    ctx.fillStyle = "#5a6a7d";
+    ctx.font = "11px sans-serif";
+    ctx.fillText(String(max), 2, 14);
+    ctx.fillText(String(min), 2, h - 20);
+  }
+
+  async function loadOrdenes(keep) {
+    const meta = document.getElementById("ordMeta");
+    try {
+      await loadMadDevices();
+      const sel = document.getElementById("ordDevice");
+      fillMadSelect(sel);
+      const dev = selectedMad(sel);
+      const catQ = dev ? `?imei=${encodeURIComponent(dev.imei || "")}&dir=${encodeURIComponent(dev.dir || "")}` : "";
+      const cat = await fetch(`${API}/api/madurador/catalog${catQ}`).then((r) => r.json());
+      const cmdSel = document.getElementById("ordCmd");
+      if (cmdSel && (!keep || !cmdSel.options.length)) {
+        const prev = cmdSel.value;
+        cmdSel.innerHTML = "";
+        [...(cat.set || []), ...(cat.ops || []), { cmd: "RELE", label: "Relé" }, { cmd: "GET_DATA", label: "Pedir PGet" }].forEach((row) => {
+          if ([...cmdSel.options].some((o) => o.value === row.cmd)) return;
+          const opt = document.createElement("option");
+          opt.value = row.cmd;
+          opt.textContent = `${row.cmd} · ${row.label || ""}`;
+          cmdSel.appendChild(opt);
+        });
+        if (prev) cmdSel.value = prev;
+      }
+      const sentQ = new URLSearchParams({ limit: "80" });
+      if (dev && dev.imei) sentQ.set("imei", dev.imei);
+      else if (dev && dev.dir) sentQ.set("dir", dev.dir);
+      const sent = await fetch(`${API}/api/madurador/sent?${sentQ}`).then((r) => r.json());
+      const body = document.getElementById("ordBody");
+      const empty = document.getElementById("emptyOrdenes");
+      const items = sent.items || [];
+      if (body) {
+        body.innerHTML = items.map((row) => `<tr>
+          <td>${row.enqueued_at || row.sent_at || "—"}</td>
+          <td>${row.dir || "—"}</td>
+          <td>${row.imei || "—"}</td>
+          <td>${row.wire || "—"}</td>
+          <td>${row.status || "—"}</td>
+          <td>${row.reason || row.label || "—"}</td>
+        </tr>`).join("");
+      }
+      if (empty) empty.classList.toggle("show", items.length === 0);
+      if (meta) meta.textContent = `${items.length} órdenes · ${madState.devices.length} equipos`;
+    } catch (e) {
+      if (meta) meta.textContent = String(e);
+    }
+  }
+
+  async function loadDatos() {
+    const meta = document.getElementById("datMeta");
+    try {
+      await loadMadDevices();
+      const sel = document.getElementById("datDevice");
+      fillMadSelect(sel);
+      const dev = selectedMad(sel);
+      if (!dev) {
+        if (meta) meta.textContent = "Selecciona un dispositivo para ver los 44 datos y las gráficas.";
+        return;
+      }
+      const q = `imei=${encodeURIComponent(dev.imei || "")}&dir=${encodeURIComponent(dev.dir || "")}`;
+      const [pget, series] = await Promise.all([
+        fetch(`${API}/api/madurador/pget?${q}`).then((r) => r.json()),
+        fetch(`${API}/api/madurador/series?${q}&hours=6`).then((r) => r.json()),
+      ]);
+      const kpis = document.getElementById("datKpis");
+      if (kpis) {
+        const cards = [
+          ["Etileno", pget.ppm_now, "ppm"],
+          ["CO₂", pget.p_co2, "%"],
+          ["Retorno", pget.t_retorno, "°C"],
+          ["Suministro", pget.t_suministro, "°C"],
+        ];
+        kpis.innerHTML = cards.map(([k, v, u]) => `<div class="status-kpi"><span class="k">${k}</span><span class="v">${v ?? "—"} ${u}</span></div>`).join("");
+      }
+      const points = series.points || [];
+      drawSeries(document.getElementById("chartPpm"), points, "ppm_now", "#0d7a6f");
+      drawSeries(document.getElementById("chartCo2"), points, "p_co2", "#c45c26");
+      drawSeries(document.getElementById("chartRet"), points, "t_retorno", "#1a4f8b");
+      drawSeries(document.getElementById("chartSup"), points, "t_suministro", "#7a3e9d");
+      const body = document.getElementById("datBody");
+      const fields = pget.fields || [];
+      if (body) {
+        body.innerHTML = fields.map((row) => `<tr>
+          <td>${row.n}</td>
+          <td>${row.name}</td>
+          <td>${row.value ?? "—"}</td>
+          <td>${row.unit || ""}</td>
+        </tr>`).join("");
+      }
+      const empty = document.getElementById("emptyDatos");
+      if (empty) empty.classList.toggle("show", !fields.some((row) => row.value !== null && row.value !== undefined));
+      if (meta) meta.textContent = `${dev.dir || "—"} · ${dev.imei || "—"} · ${points.length} muestras · ${pget.ts || "sin PGet"}`;
+    } catch (e) {
+      if (meta) meta.textContent = String(e);
+    }
+  }
+
+  const btnRefreshOrdenes = document.getElementById("btnRefreshOrdenes");
+  if (btnRefreshOrdenes) btnRefreshOrdenes.addEventListener("click", () => loadOrdenes());
+  const btnRefreshDatos = document.getElementById("btnRefreshDatos");
+  if (btnRefreshDatos) btnRefreshDatos.addEventListener("click", () => loadDatos());
+  const ordDevice = document.getElementById("ordDevice");
+  if (ordDevice) ordDevice.addEventListener("change", () => loadOrdenes());
+  const datDevice = document.getElementById("datDevice");
+  if (datDevice) datDevice.addEventListener("change", () => loadDatos());
+  const btnSendOrden = document.getElementById("btnSendOrden");
+  if (btnSendOrden) {
+    btnSendOrden.addEventListener("click", async () => {
+      const meta = document.getElementById("ordMeta");
+      const dev = selectedMad(document.getElementById("ordDevice"));
+      const cmd = document.getElementById("ordCmd") && document.getElementById("ordCmd").value;
+      const valueEl = document.getElementById("ordValue");
+      if (!dev || !cmd) {
+        if (meta) meta.textContent = "Elige equipo y comando";
+        return;
+      }
+      const body = { imei: dev.imei, dir: dev.dir, addr: dev.addr, cmd };
+      if (cmd.startsWith("SET_") && valueEl && valueEl.value !== "") body.value = Number(valueEl.value);
+      if (cmd === "RELE") {
+        body.n = 1;
+        body.t = valueEl && valueEl.value !== "" ? Number(valueEl.value) : 1;
+      }
+      try {
+        const r = await fetch(`${API}/api/madurador/command`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const data = await r.json();
+        if (!r.ok) throw new Error(data.detail || "no se pudo encolar");
+        if (meta) meta.textContent = `Encolada ${((data.items || [])[0] || {}).wire || cmd}`;
+        await loadOrdenes(true);
+      } catch (e) {
+        if (meta) meta.textContent = String(e);
+      }
+    });
+  }
 })();

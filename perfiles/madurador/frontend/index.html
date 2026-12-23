@@ -144,6 +144,14 @@
       Control
       <small>objetivo · RELE(1,N)</small>
     </button>
+    <button type="button" class="tab" data-tab="ordenes" role="tab" aria-selected="false">
+      Órdenes
+      <small>API · cola · Server_Get</small>
+    </button>
+    <button type="button" class="tab" data-tab="datos" role="tab" aria-selected="false">
+      Datos
+      <small>44 campos · etileno · CO₂</small>
+    </button>
   </nav>
 
   <main class="layout">
@@ -604,6 +612,81 @@
       <p id="emptyControl" class="empty show">Aún no hay decisiones. Activa el control: la orden espera un RX Server_Get.</p>
       <div id="ctlPager" class="hour-pager"></div>
       <p id="ctlMeta" class="hint">—</p>
+    </section>
+
+    <section class="panel monitor tab-panel" id="panelOrdenes">
+      <div class="panel-head">
+        <h2>Órdenes del madurador</h2>
+        <button type="button" id="btnRefreshOrdenes" class="btn ghost">Actualizar</button>
+      </div>
+      <div class="cmd-card mad-toolbar">
+        <label>Equipo
+          <select id="ordDevice" aria-label="Equipo de la orden">
+            <option value="">Elige un equipo</option>
+          </select>
+        </label>
+        <label>Comando
+          <select id="ordCmd" aria-label="Comando RS485"></select>
+        </label>
+        <label>Valor
+          <input id="ordValue" type="number" step="1" />
+        </label>
+        <button type="button" id="btnSendOrden" class="btn primary">Encolar</button>
+        <p id="ordHint" class="help">La orden queda en la API y sale al equipo cuando llega su Server_Get. El nombre del bus va delante, por ejemplo ASEPTIC003_SET_PPM_SP&gt;150*.</p>
+      </div>
+      <div class="hours-wrap">
+        <table class="capture-table">
+          <thead>
+            <tr>
+              <th>Hora</th>
+              <th>Equipo</th>
+              <th>IMEI</th>
+              <th>Trama</th>
+              <th>Estado</th>
+              <th>Detalle</th>
+            </tr>
+          </thead>
+          <tbody id="ordBody"></tbody>
+        </table>
+      </div>
+      <p id="emptyOrdenes" class="empty show">Aún no hay órdenes. Elige un equipo y encola un comando.</p>
+      <p id="ordMeta" class="hint">—</p>
+    </section>
+
+    <section class="panel monitor tab-panel" id="panelDatos">
+      <div class="panel-head">
+        <h2>Datos del madurador</h2>
+        <button type="button" id="btnRefreshDatos" class="btn ghost">Actualizar</button>
+      </div>
+      <div class="cmd-card mad-toolbar">
+        <label>Equipo
+          <select id="datDevice" aria-label="Equipo de los datos">
+            <option value="">Elige un equipo</option>
+          </select>
+        </label>
+        <p id="datMeta" class="hint">Selecciona un dispositivo para ver los 44 datos y las gráficas.</p>
+      </div>
+      <div id="datKpis" class="status-kpis"></div>
+      <div class="mad-charts">
+        <figure><figcaption>Etileno · PPM_Now</figcaption><canvas id="chartPpm" width="480" height="160"></canvas></figure>
+        <figure><figcaption>CO₂ · P_Co2</figcaption><canvas id="chartCo2" width="480" height="160"></canvas></figure>
+        <figure><figcaption>Retorno · T_Retorno</figcaption><canvas id="chartRet" width="480" height="160"></canvas></figure>
+        <figure><figcaption>Suministro · T_Suministro</figcaption><canvas id="chartSup" width="480" height="160"></canvas></figure>
+      </div>
+      <div class="hours-wrap">
+        <table class="capture-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Variable</th>
+              <th>Valor</th>
+              <th>Unidad</th>
+            </tr>
+          </thead>
+          <tbody id="datBody"></tbody>
+        </table>
+      </div>
+      <p id="emptyDatos" class="empty show">Sin PGet de este equipo todavía.</p>
     </section>
   </main>
 

@@ -10,6 +10,7 @@ from madurador_cmd import (
     parse_pget,
     pause_event,
     pget_confirms,
+    pget_rows,
 )
 
 
@@ -93,6 +94,12 @@ def test_operation_ack_and_window():
     cat = catalog(parse_pget(PGET))
     assert cat["set"][0]["current"] == 150
     assert "RESET" in cat["blocked"]
+    rows = pget_rows(parse_pget(PGET))
+    assert len(rows) == 44
+    assert rows[1]["name"] == "T_Suministro" and rows[1]["value"] == 17.2
+    assert rows[2]["name"] == "T_Retorno" and rows[2]["value"] == 17.8
+    assert rows[10]["name"] == "P_Co2" and rows[10]["value"] == 4.8
+    assert rows[11]["name"] == "PPM_Now" and rows[11]["value"] == 140.0
 
 
 if __name__ == "__main__":

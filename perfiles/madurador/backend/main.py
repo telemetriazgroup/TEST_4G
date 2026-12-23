@@ -376,6 +376,8 @@ async def startup() -> None:
     await db.madurador_cmds.create_index([("dir", 1), ("status", 1)])
     await db.madurador_state.create_index("imei")
     await db.madurador_state.create_index("dir")
+    await db.madurador_pget.create_index([("imei", 1), ("ts", -1)])
+    await db.madurador_pget.create_index([("dir", 1), ("ts", -1)])
     await db.messages.create_index([("imei", 1), ("ts", -1)])
     await db.homologate_log.create_index([("i", 1), ("ts", -1)])
     await db.control_log.create_index([("ts", -1)])
@@ -2035,6 +2037,18 @@ async def _madurador_on_rx(doc: dict[str, Any]) -> bool:
             state["pget_at"] = state["last_seen"]
             if pget.get("dir"):
                 state["dir"] = pget["dir"]
+            await db.madurador_pget.insert_one({
+                "ts": state["last_seen"],
+                "imei": state.get("imei"),
+                "dir": state.get("dir"),
+                "addr": state.get("addr"),
+                "ip": state.get("ip"),
+                "ppm_now": pget.get("ppm_now"),
+                "p_co2": pget.get("p_co2"),
+                "t_retorno": pget.get("t_retorno"),
+                "t_suministro": pget.get("t_suministro"),
+                "values": {k: v for k, v in pget.items() if k not in {"raw", "fields"}},
+            })
         event = mcmd.pause_event(text)
         if event == "pause":
             state["paused"] = True
@@ -2161,8 +2175,18 @@ async def madurador_catalog(imei: str | None = None, dir: str | None = None, add
 
 @app.get("/api/madurador/devices")
 async def madurador_devices():
-    items = []
+    by_key: dict[str, dict[str, Any]] = {}
+    cursor = db.madurador_state.find({}, {"_id": 0})
+    async for doc in cursor:
+        key = str(doc.get("imei") or doc.get("dir") or doc.get("addr") or "")
+        if key:
+            by_key[key] = doc
     for state in _madurador_live.values():
+        key = str(state.get("imei") or state.get("dir") or state.get("addr") or "")
+        if key:
+            by_key[key] = {**by_key.get(key, {}), **state}
+    items = []
+    for state in by_key.values():
         items.append({
             "imei": state.get("imei"),
             "dir": state.get("dir"),
@@ -2171,9 +2195,67 @@ async def madurador_devices():
             "paused": bool(state.get("paused")),
             "last_seen": state.get("last_seen"),
             "pget": state.get("pget"),
+            "fields": mcmd.pget_rows(state.get("pget")),
         })
     items.sort(key=lambda row: str(row.get("dir") or row.get("imei") or ""))
     return {"devices": items, "count": len(items)}
+
+
+def _madurador_query(imei: str | None, dir_device: str | None) -> dict[str, Any]:
+    q: dict[str, Any] = {}
+    if imei:
+        q["imei"] = imei
+    elif dir_device:
+        q["dir"] = dir_device
+    return q
+
+
+@app.get("/api/madurador/pget")
+async def madurador_pget(imei: str | None = None, dir: str | None = None):
+    state = _madurador_find(imei=imei, dir_device=dir) or {}
+    if not state.get("pget"):
+        row = await db.madurador_pget.find_one(_madurador_query(imei, dir), {"_id": 0}, sort=[("ts", -1)])
+        if row:
+            state = {**state, **row, "pget": row.get("values") or {}}
+    pget = state.get("pget") or state.get("values") or {}
+    return {
+        "imei": state.get("imei") or imei,
+        "dir": state.get("dir") or dir,
+        "ts": state.get("pget_at") or state.get("ts"),
+        "ppm_now": pget.get("ppm_now"),
+        "p_co2": pget.get("p_co2"),
+        "t_retorno": pget.get("t_retorno"),
+        "t_suministro": pget.get("t_suministro"),
+        "fields": mcmd.pget_rows(pget),
+    }
+
+
+@app.get("/api/madurador/series")
+async def madurador_series(
+    imei: str | None = None,
+    dir: str | None = None,
+    hours: float = 6,
+    limit: int = 400,
+):
+    if not imei and not dir:
+        raise HTTPException(400, "indique imei o dir")
+    hours = max(0.25, min(float(hours or 6), 72))
+    limit = max(10, min(int(limit or 400), 2000))
+    since = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
+    q = _madurador_query(imei, dir)
+    q["ts"] = {"$gte": since}
+    rows = await db.madurador_pget.find(q, {"_id": 0}).sort("ts", 1).to_list(limit)
+    points = [
+        {
+            "ts": row.get("ts"),
+            "ppm_now": row.get("ppm_now"),
+            "p_co2": row.get("p_co2"),
+            "t_retorno": row.get("t_retorno"),
+            "t_suministro": row.get("t_suministro"),
+        }
+        for row in rows
+    ]
+    return {"imei": imei, "dir": dir, "hours": hours, "points": points, "count": len(points)}
 
 
 @app.post("/api/madurador/preview")
