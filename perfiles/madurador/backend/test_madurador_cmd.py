@@ -7,6 +7,7 @@ from madurador_cmd import (
     dir_from_text,
     is_server_get,
     names_collide,
+    norm_imei,
     parse_pget,
     pause_event,
     pget_confirms,
@@ -98,7 +99,14 @@ def test_operation_ack_and_window():
     ]
     assert cat["modes"][1]["format"] == "<DIR>_SET_PPM_…>entero*"
     assert cat["operating"]["ripener"] is True
-    assert cat["arrival"]["wire"] == "ASEPTIC003_SET_PPM_SP>150*"
+    assert cat["arrival"]["wire"] == "ASEPTIC002_RELE(1,10)"
+    assert cat["arrival"]["example"] == {"imei": "d4ad20dfdb0c", "cmd": "RELE", "n": 1, "t": 10}
+    temp = next(row for row in cat["tw"]["indexes"] if row["idx"] == 0)
+    assert temp["current"] == 18.0
+    hum = next(row for row in cat["tw"]["indexes"] if row["idx"] == 8)
+    assert hum["choices"][1]["label"] == "ON"
+    assert norm_imei("D4:AD:20:DF:DB:0C") == "d4ad20dfdb0c"
+    assert norm_imei("d4ad20dfdb0c") == "d4ad20dfdb0c"
     assert "RESET" in cat["blocked"]
     rows = pget_rows(parse_pget(PGET))
     assert len(rows) == 44

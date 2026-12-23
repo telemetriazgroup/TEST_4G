@@ -1052,6 +1052,51 @@ body.is-client .layout { display: none; }
 }
 .mad-toolbar .help,
 .mad-toolbar .hint { grid-column: 1 / -1; }
+.mad-builder [hidden],
+.mad-tw-row [hidden] { display: none !important; }
+.mad-builder select,
+.mad-builder input,
+.mad-tw-row select,
+.mad-tw-row input {
+  width: 100%;
+  min-width: 0;
+  font-size: 0.86rem;
+  padding: 0.4rem 0.5rem;
+}
+.mad-builder-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 0.7rem;
+  margin-bottom: 0.7rem;
+}
+#ordCmdWrap { grid-column: 1 / -1; }
+.mad-builder-grid label,
+.mad-tw-row label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.mad-builder-actions { margin: 0.2rem 0 0.5rem; }
+.mad-tw-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.6rem;
+  margin-bottom: 0.45rem;
+}
+.mad-tw-row {
+  display: grid;
+  grid-template-columns: minmax(220px, 2.2fr) minmax(140px, 1fr) 88px auto;
+  gap: 0.5rem;
+  align-items: end;
+  margin-bottom: 0.45rem;
+}
+@media (max-width: 900px) {
+  .mad-builder-grid,
+  .mad-tw-row { grid-template-columns: 1fr; }
+}
 .mad-charts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

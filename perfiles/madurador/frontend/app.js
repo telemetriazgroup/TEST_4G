@@ -3536,7 +3536,7 @@
       if (activeTab === "datos") loadDatos(true).catch(() => {});
   }, 5000);
 
-  const madState = { devices: [], ordenCmd: "", catalog: null };
+  const madState = { devices: [], ordenCmd: "", catalog: null, twWrites: [] };
 
   function madKey(dev) {
     return (dev && (dev.imei || dev.dir || dev.addr)) || "";
@@ -3560,6 +3560,7 @@
     });
     if (current && [...sel.options].some((o) => o.value === current)) sel.value = current;
     else if (madState.devices[0]) sel.value = madKey(madState.devices[0]);
+    sel.title = sel.selectedOptions[0] ? sel.selectedOptions[0].textContent : "";
     return sel.value;
   }
 
@@ -3644,9 +3645,11 @@
       const opt = document.createElement("option");
       opt.value = mode.id;
       opt.textContent = mode.label;
+      opt.title = mode.how || mode.label;
       modeSel.appendChild(opt);
     });
     if (prev && [...modeSel.options].some((o) => o.value === prev)) modeSel.value = prev;
+    modeSel.title = modeSel.selectedOptions[0] ? modeSel.selectedOptions[0].textContent : "";
   }
 
   function currentOrdMode() {
@@ -3655,8 +3658,16 @@
     return (cat.modes || []).find((mode) => mode.id === id) || (cat.modes || [])[0] || null;
   }
 
+  function commandOptionLabel(row) {
+    const now = row.current !== undefined && row.current !== null
+      ? ` · ahora ${row.current}${row.unit ? " " + row.unit : ""}`
+      : "";
+    return `${row.cmd} · ${row.label || ""}${now}`;
+  }
+
   function fillOrdCommands(keep) {
     const cmdSel = document.getElementById("ordCmd");
+    const wrap = document.getElementById("ordCmdWrap");
     const mode = currentOrdMode();
     if (!cmdSel || !mode) return;
     const prev = keep ? cmdSel.value : "";
@@ -3664,23 +3675,95 @@
     (mode.commands || []).forEach((row) => {
       const opt = document.createElement("option");
       opt.value = row.cmd;
-      opt.textContent = `${row.cmd} · ${row.label || ""}`;
+      opt.textContent = commandOptionLabel(row);
+      opt.title = opt.textContent;
       cmdSel.appendChild(opt);
     });
     if (prev && [...cmdSel.options].some((o) => o.value === prev)) cmdSel.value = prev;
+    cmdSel.title = cmdSel.selectedOptions[0] ? cmdSel.selectedOptions[0].textContent : "";
+    if (wrap) wrap.hidden = (mode.commands || []).length <= 1;
   }
 
-  function fillTwIndexes() {
-    const sel = document.getElementById("ordTwIdx");
-    const cat = madState.catalog || {};
-    if (!sel || sel.options.length) return;
-    ((cat.tw && cat.tw.indexes) || []).forEach((row) => {
-      const opt = document.createElement("option");
-      opt.value = String(row.idx);
-      opt.textContent = `${row.idx} · ${row.name}`;
-      opt.dataset.div = String(row.div || 1);
-      sel.appendChild(opt);
+  function twIndexes() {
+    return ((madState.catalog || {}).tw && madState.catalog.tw.indexes) || [];
+  }
+
+  function twMeta(idx) {
+    return twIndexes().find((row) => Number(row.idx) === Number(idx)) || null;
+  }
+
+  function defaultTwWrite(idx) {
+    const meta = twMeta(idx) || twIndexes()[0] || { idx: 0, div: 100, current: 18 };
+    const value = meta.current !== undefined && meta.current !== null ? Number(meta.current) : (meta.choices ? meta.choices[0].value : 0);
+    return { idx: Number(meta.idx), value, div: Number(meta.div || 1) };
+  }
+
+  function sortTwWrites() {
+    const mode = currentOrdMode();
+    if (!mode || mode.id !== "reefer") return;
+    madState.twWrites.sort((a, b) => {
+      if (Number(a.idx) === 0) return -1;
+      if (Number(b.idx) === 0) return 1;
+      return 0;
     });
+  }
+
+  function ensureTwWrites(modeId) {
+    if (modeId !== "reefer" && modeId !== "trama_write") return;
+    if (!madState.twWrites.length) madState.twWrites = [defaultTwWrite(0)];
+    if (modeId === "trama_write") madState.twWrites = [madState.twWrites[0] || defaultTwWrite(0)];
+    sortTwWrites();
+    ensureCo2Afam();
+  }
+
+  function ensureCo2Afam() {
+    const mode = currentOrdMode();
+    if (!mode || mode.id !== "reefer") return;
+    const co2Pos = madState.twWrites.findIndex((row) => Number(row.idx) === 3);
+    if (co2Pos < 0) return;
+    let afamPos = madState.twWrites.findIndex((row) => Number(row.idx) === 9 && Number(row.value) === 2);
+    if (afamPos >= 0 && afamPos < co2Pos) return;
+    if (afamPos >= 0) {
+      const [afam] = madState.twWrites.splice(afamPos, 1);
+      const nextCo2 = madState.twWrites.findIndex((row) => Number(row.idx) === 3);
+      madState.twWrites.splice(nextCo2, 0, afam);
+      return;
+    }
+    if (madState.twWrites.length >= 10) return;
+    madState.twWrites.splice(co2Pos, 0, { idx: 9, value: 2, div: 1 });
+  }
+
+  function renderTwRows() {
+    const box = document.getElementById("ordTwRows");
+    const batch = document.getElementById("ordTwBatch");
+    const addBtn = document.getElementById("btnAddTw");
+    const title = document.getElementById("ordTwTitle");
+    const mode = currentOrdMode();
+    const on = mode && (mode.id === "reefer" || mode.id === "trama_write");
+    if (batch) batch.hidden = !on;
+    if (!on || !box) return;
+    ensureTwWrites(mode.id);
+    if (addBtn) addBtn.hidden = mode.id !== "reefer" || madState.twWrites.length >= 10;
+    if (title) title.textContent = mode.id === "reefer" ? "Lote TW · hasta 10 escrituras" : "Trama_Write · un parámetro";
+    box.innerHTML = madState.twWrites.map((write, pos) => {
+      const meta = twMeta(write.idx) || {};
+      const options = twIndexes().map((row) => {
+        const now = row.current !== undefined && row.current !== null ? ` · ahora ${row.current}` : "";
+        return `<option value="${row.idx}" ${Number(row.idx) === Number(write.idx) ? "selected" : ""}>${row.idx} · ${row.name}${now}</option>`;
+      }).join("");
+      const valueField = (meta.choices || []).length
+        ? `<select data-tw="value" data-pos="${pos}">${meta.choices.map((ch) => `<option value="${ch.value}" ${Number(ch.value) === Number(write.value) ? "selected" : ""}>${ch.value} · ${ch.label}</option>`).join("")}</select>`
+        : `<input data-tw="value" data-pos="${pos}" type="number" step="0.1" value="${write.value ?? ""}" />`;
+      const remove = mode.id === "reefer" && madState.twWrites.length > 1
+        ? `<button type="button" class="btn ghost" data-tw="remove" data-pos="${pos}">Quitar</button>`
+        : "<span></span>";
+      return `<div class="mad-tw-row">
+        <label>Índice<select data-tw="idx" data-pos="${pos}">${options}</select></label>
+        <label>Valor${valueField}</label>
+        <label>Divisor<input data-tw="div" data-pos="${pos}" type="number" min="1" max="100" value="${write.div}" /></label>
+        ${remove}
+      </div>`;
+    }).join("");
   }
 
   function showOrdField(id, on) {
@@ -3702,28 +3785,36 @@
     showOrdField("ordDirWrap", spec && spec.cmd === "SET_DIR");
     showOrdField("ordReleNWrap", id === "rele");
     showOrdField("ordReleTWrap", id === "rele");
-    showOrdField("ordTwIdxWrap", id === "reefer" || id === "trama_write");
-    showOrdField("ordTwValWrap", id === "reefer" || id === "trama_write");
-    showOrdField("ordTwDivWrap", id === "reefer" || id === "trama_write");
     const how = document.getElementById("ordHow");
     const does = document.getElementById("ordDoes");
     if (how) how.textContent = (mode && mode.how) || "";
     if (does) {
       const extra = spec && spec.current !== undefined && spec.current !== null ? ` Ahora: ${spec.current}${spec.unit ? " " + spec.unit : ""}.` : "";
-      does.textContent = spec ? `${spec.does || spec.label || ""}${extra}` : "—";
+      const range = spec && spec.min !== undefined ? ` Rango ${spec.min}–${spec.max}${spec.unit ? " " + spec.unit : ""}.` : "";
+      does.textContent = spec ? `${spec.does || spec.label || ""}${extra}${range}` : "—";
     }
     const valueEl = document.getElementById("ordValue");
-    if (valueEl && spec && spec.default !== undefined && valueEl.value === "") valueEl.value = spec.default;
-    const twIdx = document.getElementById("ordTwIdx");
-    const twDiv = document.getElementById("ordTwDiv");
-    if (twIdx && twDiv && twIdx.selectedOptions[0]) twDiv.value = twIdx.selectedOptions[0].dataset.div || "1";
+    if (valueEl && spec) {
+      if (spec.min !== undefined) valueEl.min = spec.min;
+      if (spec.max !== undefined) valueEl.max = spec.max;
+      if (spec.unit) valueEl.placeholder = spec.unit;
+      if (valueEl.value === "") {
+        if (spec.current !== undefined && spec.current !== null) valueEl.value = spec.current;
+        else if (spec.default !== undefined) valueEl.value = spec.default;
+      }
+    }
+    const valueWrap = document.getElementById("ordValueWrap");
+    if (valueWrap && spec && (id === "etileno" || id === "humedad")) {
+      valueWrap.childNodes[0].textContent = `Valor${spec.unit ? " · " + spec.unit : ""} `;
+    }
+    renderTwRows();
     previewOrden();
   }
 
   function ordenBody(dev) {
     const spec = selectedOrdCommand();
     const mode = currentOrdMode();
-    const body = { imei: dev.imei, dir: dev.dir, addr: dev.addr, cmd: spec && spec.cmd };
+    const body = { imei: dev.imei, cmd: spec && spec.cmd };
     if (!spec || !mode) return body;
     if (mode.id === "etileno" || mode.id === "humedad") {
       const valueEl = document.getElementById("ordValue");
@@ -3735,11 +3826,11 @@
       body.t = Number((document.getElementById("ordReleT") || {}).value || 0);
     } else if (mode.id === "reefer" || mode.id === "trama_write") {
       body.cmd = mode.id === "reefer" ? "TW" : "Trama_Write";
-      body.writes = [{
-        idx: Number((document.getElementById("ordTwIdx") || {}).value || 0),
-        value: Number((document.getElementById("ordTwVal") || {}).value || 0),
-        div: Number((document.getElementById("ordTwDiv") || {}).value || 1),
-      }];
+      body.writes = madState.twWrites.map((row) => ({
+        idx: Number(row.idx),
+        value: Number(row.value),
+        div: Number(row.div),
+      }));
     }
     return body;
   }
@@ -3751,9 +3842,12 @@
     if (cmd === "SET_DIR") return `${dir}_SET_DIR>${body.value}*`;
     if (cmd === "RELE") return `${dir}_RELE(${body.n},${body.t})`;
     if (cmd === "TW" || cmd === "Trama_Write") {
-      const row = (body.writes || [])[0] || {};
-      if (cmd === "Trama_Write") return `${dir}_Trama_Write(${row.idx},${row.value},${row.div})`;
-      return `${dir}_TW(${row.idx},${row.value},${row.div}),`;
+      const rows = body.writes || [];
+      if (cmd === "Trama_Write") {
+        const row = rows[0] || {};
+        return `${dir}_Trama_Write(${row.idx},${row.value},${row.div})`;
+      }
+      return `${dir}_${rows.map((row) => `TW(${row.idx},${row.value},${row.div})`).join(",")},`;
     }
     return `${dir}_${cmd}`;
   }
@@ -3772,10 +3866,23 @@
     const body = ordenBody(dev);
     const wire = localWire(dev, body);
     preview.textContent = wire;
-    if (jsonBox) jsonBox.textContent = JSON.stringify(body, null, 2);
-    if (doesBox) {
-      doesBox.textContent = `Esa orden arma ${wire}. ${spec.does || spec.label || ""} Sale cuando el equipo publica Server_Get.`;
+    if (jsonBox) {
+      const external = { imei: body.imei, cmd: body.cmd };
+      if (body.value !== undefined) external.value = body.value;
+      if (body.n !== undefined) external.n = body.n;
+      if (body.t !== undefined) external.t = body.t;
+      if (body.writes) external.writes = body.writes;
+      jsonBox.textContent = JSON.stringify(external, null, 2);
     }
+    if (doesBox) {
+      doesBox.textContent = `Con el IMEI ${body.imei || "—"} el control completa dir ${dev.dir || "—"} y addr ${dev.addr || "—"}. Esa orden arma ${wire}. ${spec.does || spec.label || ""} Sale cuando el equipo publica Server_Get.`;
+    }
+  }
+
+  function builderBusy() {
+    const active = document.activeElement;
+    const card = document.querySelector(".mad-builder");
+    return !!(active && card && card.contains(active) && active !== document.body);
   }
 
   async function loadOrdenes(keep) {
@@ -3788,11 +3895,13 @@
       const catQ = dev ? `?imei=${encodeURIComponent(dev.imei || "")}&dir=${encodeURIComponent(dev.dir || "")}` : "";
       const cat = await fetch(`${API}/api/madurador/catalog${catQ}`).then((r) => r.json());
       madState.catalog = cat;
-      fillOrdModes(cat, keep);
-      fillOrdCommands(keep);
-      fillTwIndexes();
+      const hold = keep && builderBusy();
+      if (!hold) {
+        fillOrdModes(cat, keep);
+        fillOrdCommands(keep);
+        syncOrdFields();
+      }
       renderOrdModeNow(dev, cat);
-      syncOrdFields();
       const sentQ = new URLSearchParams({ limit: "80" });
       if (dev && dev.imei) sentQ.set("imei", dev.imei);
       else if (dev && dev.dir) sentQ.set("dir", dev.dir);
@@ -3807,7 +3916,7 @@
           <td>${row.imei || "—"}</td>
           <td>${row.wire || "—"}</td>
           <td>${row.status || "—"}</td>
-          <td>${row.label || row.reason || "—"}</td>
+          <td title="${esc(row.last_reply || row.ack_text || "")}">${esc(row.last_reply || row.ack_text || row.label || row.reason || "—")}</td>
         </tr>`).join("");
       }
       if (empty) empty.classList.toggle("show", items.length === 0);
@@ -3871,13 +3980,17 @@
   const btnRefreshDatos = document.getElementById("btnRefreshDatos");
   if (btnRefreshDatos) btnRefreshDatos.addEventListener("click", () => loadDatos());
   const ordDevice = document.getElementById("ordDevice");
-  if (ordDevice) ordDevice.addEventListener("change", () => loadOrdenes());
+  if (ordDevice) ordDevice.addEventListener("change", () => {
+    madState.twWrites = [];
+    loadOrdenes(true);
+  });
   const ordMode = document.getElementById("ordMode");
   if (ordMode) {
     ordMode.addEventListener("change", () => {
       fillOrdCommands(false);
       const valueEl = document.getElementById("ordValue");
       if (valueEl) valueEl.value = "";
+      madState.twWrites = [];
       syncOrdFields();
     });
   }
@@ -3889,14 +4002,64 @@
       syncOrdFields();
     });
   }
-  ["ordValue", "ordDirValue", "ordReleN", "ordReleT", "ordTwIdx", "ordTwVal", "ordTwDiv"].forEach((id) => {
+  ["ordValue", "ordDirValue", "ordReleN", "ordReleT"].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.addEventListener("input", previewOrden);
-    if (el) el.addEventListener("change", () => {
-      if (id === "ordTwIdx") syncOrdFields();
-      else previewOrden();
-    });
+    if (el) el.addEventListener("change", previewOrden);
   });
+  const ordTwRows = document.getElementById("ordTwRows");
+  if (ordTwRows) {
+    ordTwRows.addEventListener("change", (ev) => {
+      const el = ev.target;
+      const pos = Number(el.dataset.pos);
+      const kind = el.dataset.tw;
+      if (!kind || Number.isNaN(pos) || !madState.twWrites[pos]) return;
+      if (kind === "remove") {
+        madState.twWrites.splice(pos, 1);
+        renderTwRows();
+        previewOrden();
+        return;
+      }
+      if (kind === "idx") {
+        madState.twWrites[pos] = defaultTwWrite(el.value);
+      } else if (kind === "value" || kind === "div") {
+        madState.twWrites[pos][kind] = Number(el.value);
+      }
+      sortTwWrites();
+      ensureCo2Afam();
+      renderTwRows();
+      previewOrden();
+    });
+    ordTwRows.addEventListener("input", (ev) => {
+      const el = ev.target;
+      const pos = Number(el.dataset.pos);
+      const kind = el.dataset.tw;
+      if ((kind === "value" || kind === "div") && madState.twWrites[pos]) {
+        madState.twWrites[pos][kind] = Number(el.value);
+        previewOrden();
+      }
+    });
+    ordTwRows.addEventListener("click", (ev) => {
+      const el = ev.target.closest("[data-tw='remove']");
+      if (!el) return;
+      madState.twWrites.splice(Number(el.dataset.pos), 1);
+      renderTwRows();
+      previewOrden();
+    });
+  }
+  const btnAddTw = document.getElementById("btnAddTw");
+  if (btnAddTw) {
+    btnAddTw.addEventListener("click", () => {
+      if (madState.twWrites.length >= 10) return;
+      const used = new Set(madState.twWrites.map((row) => Number(row.idx)));
+      const next = twIndexes().find((row) => !used.has(Number(row.idx))) || twIndexes()[0];
+      madState.twWrites.push(defaultTwWrite(next && next.idx));
+      sortTwWrites();
+      ensureCo2Afam();
+      renderTwRows();
+      previewOrden();
+    });
+  }
   const datDevice = document.getElementById("datDevice");
   if (datDevice) datDevice.addEventListener("change", () => loadDatos());
   const btnSendOrden = document.getElementById("btnSendOrden");

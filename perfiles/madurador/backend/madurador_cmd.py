@@ -99,23 +99,34 @@ OP_SPECS: dict[str, dict[str, Any]] = {
 }
 
 TW_INDEXES: list[dict[str, Any]] = [
-    {"idx": 0, "name": "Setpoint de temperatura", "div": 100, "unit": "°C"},
+    {"idx": 0, "name": "Setpoint de temperatura", "div": 100, "unit": "°C", "pget": "t_setpoint"},
     {"idx": 1, "name": "Fin de descongelamiento", "div": 100, "unit": "°C"},
     {"idx": 2, "name": "Setpoint de O2", "div": 100, "unit": "%"},
-    {"idx": 3, "name": "Setpoint de CO2", "div": 100, "unit": "%", "needs": "TW(9,2,1) antes"},
-    {"idx": 4, "name": "Setpoint de humedad", "div": 100, "unit": "%"},
+    {"idx": 3, "name": "Setpoint de CO2", "div": 100, "unit": "%", "pget": "co2_sp", "needs": "TW(9,2,1) antes"},
+    {"idx": 4, "name": "Setpoint de humedad", "div": 100, "unit": "%", "pget": "p_humedad_sp"},
     {"idx": 5, "name": "Renovación de aire", "div": 1, "unit": "cmh"},
     {"idx": 6, "name": "Intervalo de descongelamiento", "div": 1, "unit": "s"},
-    {"idx": 8, "name": "Modo humedad", "div": 1, "unit": "0=OFF, 1=ON"},
-    {"idx": 9, "name": "Modo renovación de aire", "div": 1, "unit": "0=NONE, 1=AFAM, 2=AFAM+"},
+    {"idx": 8, "name": "Modo humedad", "div": 1, "unit": "0=OFF, 1=ON", "pget": "s_humedad", "choices": [{"value": 0, "label": "OFF"}, {"value": 1, "label": "ON"}]},
+    {"idx": 9, "name": "Modo renovación de aire", "div": 1, "unit": "0=NONE, 1=AFAM, 2=AFAM+", "choices": [{"value": 0, "label": "NONE"}, {"value": 1, "label": "AFAM"}, {"value": 2, "label": "AFAM+"}]},
     {"idx": 10, "name": "Modo de control", "div": 1, "unit": ""},
     {"idx": 11, "name": "Retardo de renovación de aire", "div": 1, "unit": "s"},
-    {"idx": 23, "name": "Condensador enfriado por agua", "div": 1, "unit": "0=OFF, 1=ON"},
+    {"idx": 23, "name": "Condensador enfriado por agua", "div": 1, "unit": "0=OFF, 1=ON", "choices": [{"value": 0, "label": "OFF"}, {"value": 1, "label": "ON"}]},
     {"idx": 26, "name": "Reconocer alarma", "div": 1, "unit": "nº"},
-    {"idx": 29, "name": "Encender / apagar", "div": 1, "unit": "0=OFF, 1=ON"},
+    {"idx": 29, "name": "Encender / apagar", "div": 1, "unit": "0=OFF, 1=ON", "pget": "tk_state", "choices": [{"value": 0, "label": "OFF"}, {"value": 1, "label": "ON"}]},
     {"idx": 30, "name": "Pausa / detener maquinaria", "div": 1, "unit": "s"},
-    {"idx": 35, "name": "Setpoint de humedad rhCtrl", "div": 100, "unit": "%"},
+    {"idx": 35, "name": "Setpoint de humedad rhCtrl", "div": 100, "unit": "%", "pget": "p_humedad_sp"},
 ]
+
+
+def tw_index_rows(pget: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    state = pget or {}
+    rows = []
+    for item in TW_INDEXES:
+        row = dict(item)
+        key = item.get("pget")
+        row["current"] = state.get(key) if key else None
+        rows.append(row)
+    return rows
 
 MODES: list[dict[str, Any]] = [
     {
@@ -175,6 +186,16 @@ def clean_dir(value: str | None) -> str:
     if not DIR_RE.fullmatch(name):
         raise ValueError("dir debe tener 1 a 29 caracteres: letras, números, _ o -")
     return name
+
+
+def norm_imei(value: str | None) -> str:
+    """MAC de 12 hex, con o sin separadores, queda en minúsculas. El resto se deja igual."""
+    raw = str(value or "").strip()
+    blob = re.sub(r"[^0-9a-fA-F]", "", raw)
+    compact = re.sub(r"[:\-\s]", "", raw)
+    if len(blob) == 12 and blob.lower().startswith("d4") and compact.lower() == blob.lower():
+        return blob.lower()
+    return raw
 
 
 def names_collide(a: str, b: str) -> bool:
@@ -587,7 +608,7 @@ def catalog(pget: dict[str, Any] | None = None) -> dict[str, Any]:
             "max": 10,
             "temp_first": True,
             "co2_needs_afam": True,
-            "indexes": TW_INDEXES,
+            "indexes": tw_index_rows(state),
             "example": "MAD001_TW(0,18,100),TW(9,2,1),TW(3,5,100),TW(8,1,1),TW(4,90,100),",
         },
         "trama_write": {"cmd": "Trama_Write", "example": "MAD001_Trama_Write(0,8,100)"},
@@ -600,12 +621,12 @@ def catalog(pget: dict[str, Any] | None = None) -> dict[str, Any]:
             "method": "POST",
             "path": "/api/madurador/command",
             "example": {
-                "imei": "d4ad20e01194",
-                "dir": "ASEPTIC003",
-                "cmd": "SET_PPM_SP",
-                "value": 150,
+                "imei": "d4ad20dfdb0c",
+                "cmd": "RELE",
+                "n": 1,
+                "t": 10,
             },
-            "wire": "ASEPTIC003_SET_PPM_SP>150*",
-            "does": "Queda en cola y, tras el Server_Get de ese equipo, sale ASEPTIC003_SET_PPM_SP>150*. El setpoint de etileno pasa a 150 ppm y se confirma en el campo 13 del PGet.",
+            "wire": "ASEPTIC002_RELE(1,10)",
+            "does": "Con solo el IMEI, la API completa dir y addr detectados. Tras el Server_Get sale ASEPTIC002_RELE(1,10) y el relé 1 queda 10 s.",
         },
     }

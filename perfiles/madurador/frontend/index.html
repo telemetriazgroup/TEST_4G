@@ -620,58 +620,62 @@
         <button type="button" id="btnRefreshOrdenes" class="btn ghost">Actualizar</button>
       </div>
       <div id="ordModeNow" class="status-kpis"></div>
-      <div class="cmd-card mad-toolbar">
-        <label>Equipo
-          <select id="ordDevice" aria-label="Equipo de la orden">
-            <option value="">Elige un equipo</option>
-          </select>
-        </label>
-        <label>Modo de armado
-          <select id="ordMode" aria-label="Modo de armado del comando"></select>
-        </label>
-        <label>Comando
-          <select id="ordCmd" aria-label="Comando RS485"></select>
-        </label>
-        <label id="ordValueWrap">Valor
-          <input id="ordValue" type="number" step="1" />
-        </label>
-        <label id="ordDirWrap" hidden>Nombre nuevo
-          <input id="ordDirValue" type="text" maxlength="29" />
-        </label>
-        <label id="ordReleNWrap" hidden>Relé
-          <select id="ordReleN" aria-label="Número de relé">
-            <option value="1">1 · etileno</option>
-            <option value="2">2 · aire</option>
-            <option value="3">3 · agua</option>
-          </select>
-        </label>
-        <label id="ordReleTWrap" hidden>Segundos
-          <input id="ordReleT" type="number" min="0" max="65535" step="1" value="3" />
-        </label>
-        <label id="ordTwIdxWrap" hidden>Índice
-          <select id="ordTwIdx" aria-label="Índice del reefer"></select>
-        </label>
-        <label id="ordTwValWrap" hidden>Valor reefer
-          <input id="ordTwVal" type="number" step="0.1" />
-        </label>
-        <label id="ordTwDivWrap" hidden>Divisor
-          <input id="ordTwDiv" type="number" min="1" max="100" step="1" value="100" />
-        </label>
-        <button type="button" id="btnSendOrden" class="btn primary">Encolar</button>
+      <div class="cmd-card mad-builder">
+        <div class="mad-builder-grid">
+          <label>1 · Equipo
+            <select id="ordDevice" aria-label="Equipo de la orden">
+              <option value="">Elige un equipo</option>
+            </select>
+          </label>
+          <label>2 · Modo de armado
+            <select id="ordMode" aria-label="Modo de armado del comando"></select>
+          </label>
+          <label id="ordCmdWrap">3 · Comando
+            <select id="ordCmd" aria-label="Comando RS485"></select>
+          </label>
+        </div>
+        <div class="mad-builder-grid" id="ordDynFields">
+          <label id="ordValueWrap">Valor
+            <input id="ordValue" type="number" step="1" />
+          </label>
+          <label id="ordDirWrap" hidden>Nombre nuevo
+            <input id="ordDirValue" type="text" maxlength="29" />
+          </label>
+          <label id="ordReleNWrap" hidden>Relé
+            <select id="ordReleN" aria-label="Número de relé">
+              <option value="1">1 · inyección de etileno</option>
+              <option value="2">2 · aire del humidificador</option>
+              <option value="3">3 · agua del humidificador</option>
+            </select>
+          </label>
+          <label id="ordReleTWrap" hidden>Segundos
+            <input id="ordReleT" type="number" min="0" max="65535" step="1" value="3" />
+          </label>
+        </div>
+        <div id="ordTwBatch" hidden>
+          <div class="mad-tw-head">
+            <strong id="ordTwTitle">Escrituras al reefer</strong>
+            <button type="button" id="btnAddTw" class="btn ghost">Añadir escritura</button>
+          </div>
+          <div id="ordTwRows"></div>
+        </div>
+        <div class="mad-builder-actions">
+          <button type="button" id="btnSendOrden" class="btn primary">Encolar</button>
+        </div>
         <p id="ordHow" class="help">Elige el modo de armado. Cada modo arma la trama como indica el documento RS485.</p>
         <p id="ordDoes" class="help">—</p>
         <code id="ordPreview" class="cmd-preview">—</code>
       </div>
       <div class="cmd-card" id="ordArrival">
         <h3>Cómo llega la orden a la API</h3>
-        <p class="help">Un programa externo envía este JSON a <code>POST /api/madurador/command</code>. La API arma la trama, la deja en cola y la manda cuando ese equipo publica <code>Server_Get</code>.</p>
+        <p class="help">Un programa externo puede enviar solo el IMEI a <code>POST /api/madurador/command</code>. La API completa <code>dir</code> y <code>addr</code> con lo detectado del equipo, arma la trama y la manda cuando llega <code>Server_Get</code>.</p>
         <pre id="ordArrivalJson" class="mad-example">{
-  "imei": "d4ad20e01194",
-  "dir": "ASEPTIC003",
-  "cmd": "SET_PPM_SP",
-  "value": 150
+  "imei": "d4ad20dfdb0c",
+  "cmd": "RELE",
+  "n": 1,
+  "t": 10
 }</pre>
-        <p id="ordArrivalDoes" class="help">Esa orden arma <code>ASEPTIC003_SET_PPM_SP&gt;150*</code>. El setpoint de etileno queda en 150 ppm y se confirma en el campo 13 del PGet. El detalle para otro programa está en <code>ordenes_madurador.md</code>.</p>
+        <p id="ordArrivalDoes" class="help">Con solo el IMEI, el control agrega el nombre de bus y el socket detectados. Esa orden arma <code>ASEPTIC002_RELE(1,10)</code>. El detalle para otro programa está en <code>ordenes_madurador.md</code>.</p>
       </div>
       <div class="hours-wrap">
         <table class="capture-table">
