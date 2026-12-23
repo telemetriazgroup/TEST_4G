@@ -472,6 +472,7 @@ async def internal_disconnect(body: dict):
 
 _level_by_ip: dict[str, homo.LevelGuard] = {}
 _assemblers: dict[str, homo.FrameAssembler] = {}
+_mac_joiners: dict[str, homo.MacJoiner] = {}
 _control_state: dict[str, dict[str, Any]] = {}
 _targets: dict[str, dict[str, Any]] = {}
 
@@ -605,7 +606,7 @@ def _stamp_level(doc: dict[str, Any]) -> None:
     """Corrige el nivel de PGet antes de guardarlo. El texto original no se toca."""
     if (doc.get("direction") or "rx").lower() != "rx":
         return
-    raw = homo.pget_level(doc.get("text"))
+    raw = homo.pget_level(homo.payload_text(doc.get("hex"), doc.get("text")))
     if raw is None:
         return
     key = _device_key(doc)
@@ -636,6 +637,27 @@ async def internal_telemetry(body: TelemetryBody):
     if value_type in ("hexadecimal",):
         value_type = "hex"
 
+    hex_str = body.hex or ""
+    text = body.text or ""
+    frame_len = body.frame_len
+    if (body.direction or "rx").lower() == "rx" and value_type != "tcp_header":
+        joiner = _mac_joiners.get(body.addr)
+        holding = bool(joiner and joiner.held)
+        if holding or homo.mac_imei(hex_str) or (hex_str or "").lower().startswith("d4"):
+            if joiner is None:
+                joiner = homo.MacJoiner()
+                _mac_joiners[body.addr] = joiner
+            joined = joiner.feed_hex(hex_str)
+            if joined is None:
+                return {"ok": True, "held": True}
+            if joined != hex_str:
+                hex_str = joined
+                raw = homo.mac_raw(joined)
+                frame_len = len(raw)
+                text = homo.payload_text(joined, text)
+            elif homo.mac_imei(hex_str):
+                text = homo.payload_text(hex_str, text)
+
     session_id = body.session_id
     if not session_id:
         session_id = await ensure_session(body.ip, body.addr, body.tcp_header)
@@ -645,16 +667,20 @@ async def internal_telemetry(body: TelemetryBody):
         "ip": body.ip,
         "session_id": session_id,
         "direction": body.direction,
-        "text": body.text,
-        "hex": body.hex,
+        "text": text,
+        "hex": hex_str,
         "decimal": body.decimal,
         "value_type": value_type,
         "int_value": _bson_safe_int(body.int_value),
-        "frame_len": _bson_safe_int(body.frame_len),
+        "frame_len": _bson_safe_int(frame_len),
         "tcp_header": _sanitize_for_mongo(body.tcp_header) if body.tcp_header else None,
         "encoding": body.encoding,
         "ts": now,
-        "imei": ((body.imei or "").strip() or homo.identification_code(body.text)) or None,
+        "imei": (
+            homo.mac_imei(hex_str)
+            or (body.imei or "").strip()
+            or homo.identification_code(text)
+        ) or None,
     }
     _stamp_level(doc)
     try:
@@ -687,12 +713,14 @@ async def internal_telemetry(body: TelemetryBody):
         "last_seen": now,
         "last_direction": body.direction,
         "last_value_type": value_type,
-        "last_hex": body.hex,
+        "last_hex": hex_str,
         "last_decimal": body.decimal,
         "session_id": session_id,
     }
     if body.tcp_header:
         device_set["tcp_header"] = body.tcp_header
+    if doc.get("imei"):
+        device_set["imei"] = doc.get("imei")
     await db.devices.update_one(
         {"addr": body.addr},
         {"$set": device_set},
@@ -771,7 +799,7 @@ def _push_group(doc: dict[str, Any]) -> dict[str, Any] | None:
         level_f = float(level) if level is not None else None
     except (TypeError, ValueError):
         level_f = None
-    return asm.push(doc.get("ts"), doc.get("text"), level_f)
+    return asm.push(doc.get("ts"), doc.get("text"), level_f, doc.get("hex"))
 
 
 async def _post_grouped(doc: dict[str, Any], payload: dict[str, Any]) -> None:
@@ -948,7 +976,7 @@ async def _maybe_control(doc: dict[str, Any]) -> None:
     state, event = ctrl.on_frame(
         _control_state.get(code),
         now=now,
-        text=str(doc.get("text") or ""),
+        text=homo.payload_text(doc.get("hex"), doc.get("text")),
         level=level,
         setpoint=setpoint,
         band_pct=band_pct,

@@ -518,6 +518,56 @@ def identification_code(text: str | None) -> str:
     return match.group(1) if match else ""
 
 
+def mac_imei(hex_str: str | None) -> str:
+    """MAC de 6 bytes al inicio, sin transformarla. Ejemplo: d4ad20e01194."""
+    blob = re.sub(r"[^0-9a-fA-F]", "", str(hex_str or "")).lower()
+    if len(blob) < 12 or len(blob) % 2 or not blob.startswith("d4"):
+        return ""
+    return blob[:12]
+
+
+_MAC_STARTS = (b"{", b"PPM:", b"Server_Get", b"PGet", b"SET_RELE")
+
+
+def mac_starts_message(body: bytes) -> bool:
+    return body.lstrip().startswith(_MAC_STARTS)
+
+
+def mac_merge(held: bytes, chunk: bytes) -> bytes:
+    """Une un trozo. Si el equipo repite la MAC, no la deja en medio del texto."""
+    if len(held) < 6 or held[0] != 0xD4:
+        return chunk
+    if len(chunk) >= 6 and chunk[:6] == held[:6]:
+        body = chunk[6:]
+        if held[6:] and mac_starts_message(body) and mac_starts_message(held[6:]):
+            return chunk
+        return held + body
+    return held + chunk
+
+
+def feed_mac_stream(held: bytes, chunk: bytes) -> tuple[list[bytes], bytes]:
+    """Acumula tramas que empiezan por MAC hasta el salto de línea."""
+    if not held and (not chunk or chunk[0] != 0xD4):
+        return ([chunk] if chunk else []), b""
+    held = chunk if not held else mac_merge(held, chunk)
+    frames: list[bytes] = []
+    while held and held[0] == 0xD4 and len(held) >= 6:
+        nl = held.find(b"\n", 6)
+        if nl < 0:
+            break
+        frames.append(held[: nl + 1])
+        held = held[nl + 1 :]
+        if held and held[0] != 0xD4:
+            break
+    return frames, held
+
+
+def mac_payload_text(raw: bytes) -> str:
+    if len(raw) >= 6 and raw[0] == 0xD4:
+        return raw[6:].decode("utf-8", errors="replace")
+    return raw.decode("utf-8", errors="replace")
+
+
 def looks_like_ascii_hex(text: str) -> bool:
     cleaned = re.sub(r"[\s:]", "", text.strip())
     return (
@@ -667,7 +717,7 @@ def process_frame(
         value_type = parsed.get("value_type") or "hex"
         decimal = parsed.get("decimal")
         int_value = parsed.get("int_value")
-        frame_imei = str(parsed.get("imei") or "") or identification_code(text)
+        frame_imei = mac_imei(hex_str) or str(parsed.get("imei") or "") or identification_code(text)
         if frame_imei:
             set_imei(key, frame_imei)
         if FORWARD_LEGACY and parsed.get("json") is not None and conn is not None:
@@ -675,10 +725,10 @@ def process_frame(
     else:
         raw_bytes = payload
         hex_str = payload.hex()
-        text = payload.decode("utf-8", errors="replace")
+        text = mac_payload_text(payload)
         value_type = "hex"
         decimal, int_value = bytes_to_decimal(payload)
-        frame_imei = identification_code(text)
+        frame_imei = mac_imei(hex_str) or identification_code(text)
         if frame_imei:
             set_imei(key, frame_imei)
 
@@ -750,6 +800,7 @@ def handle_client(conn: socket.socket, addr: tuple) -> None:
     )
 
     buffer = ""
+    mac_held = b""
     try:
         while True:
             data = conn.recv(RECV_SIZE)
@@ -758,6 +809,12 @@ def handle_client(conn: socket.socket, addr: tuple) -> None:
                 break
 
             touch_rx(key)
+
+            if mac_held or (data[:1] == b"\xd4"):
+                frames, mac_held = feed_mac_stream(mac_held, data)
+                for frame in frames:
+                    process_frame(frame, key, addr, ascii_hint=None, conn=conn)
+                continue
 
             # Trama binaria: si no parece ASCII printable/hex, capturar chunk completo
             try:
@@ -794,6 +851,8 @@ def handle_client(conn: socket.socket, addr: tuple) -> None:
     except Exception as e:
         log.error("Error en %s: %s", key, e)
     finally:
+        if mac_held:
+            process_frame(mac_held, key, addr, ascii_hint=None, conn=conn)
         sid = get_session_id(key)
         # Evento disconnect con cabecera
         notify_data(

@@ -44,6 +44,93 @@ def identification_code(text: str | None) -> str:
     return match.group(1) if match else ""
 
 
+def mac_imei(hex_str: str | None) -> str:
+    """MAC de 6 bytes al inicio, tal cual. Ejemplo: d4ad20e01194."""
+    blob = re.sub(r"[^0-9a-fA-F]", "", str(hex_str or "")).lower()
+    if len(blob) < 12 or len(blob) % 2 or not blob.startswith("d4"):
+        return ""
+    return blob[:12]
+
+
+def payload_text(hex_str: str | None, text: str | None = None) -> str:
+    """Texto útil después de la MAC. Si no hay MAC, deja el texto original."""
+    mac = mac_imei(hex_str)
+    if not mac:
+        return str(text or "")
+    blob = re.sub(r"[^0-9a-fA-F]", "", str(hex_str or "")).lower()
+    try:
+        return bytes.fromhex(blob[12:]).decode("utf-8", errors="replace")
+    except ValueError:
+        return str(text or "")
+
+
+def frame_ident(text: str | None, hex_str: str | None = None) -> str:
+    """La MAC manda si la trama empieza por d4. Si no, el prefijo de siempre."""
+    return mac_imei(hex_str) or identification_code(text)
+
+
+_MAC_STARTS = (b"{", b"PPM:", b"Server_Get", b"PGet", b"SET_RELE")
+
+
+def mac_raw(hex_str: str | None) -> bytes:
+    blob = re.sub(r"[^0-9a-fA-F]", "", str(hex_str or ""))
+    if len(blob) < 2 or len(blob) % 2:
+        return b""
+    try:
+        return bytes.fromhex(blob)
+    except ValueError:
+        return b""
+
+
+def mac_starts_message(body: bytes) -> bool:
+    return body.lstrip().startswith(_MAC_STARTS)
+
+
+def mac_merge(held: bytes, chunk: bytes) -> bytes:
+    """Une un trozo. Si el equipo repite la MAC, no la deja en medio del texto."""
+    if len(held) < 6 or held[0] != 0xD4:
+        return chunk
+    if len(chunk) >= 6 and chunk[:6] == held[:6]:
+        body = chunk[6:]
+        if held[6:] and mac_starts_message(body) and mac_starts_message(held[6:]):
+            return chunk
+        return held + body
+    return held + chunk
+
+
+class MacJoiner:
+    """Junta trozos MAC hasta el salto de línea. La MAC queda tal cual."""
+
+    def __init__(self) -> None:
+        self.held = b""
+
+    def feed(self, raw: bytes) -> bytes | None:
+        if not raw and not self.held:
+            return raw
+        if not self.held:
+            if not raw or raw[0] != 0xD4:
+                return raw
+            if len(raw) >= 6 and b"\n" in raw[6:]:
+                return raw
+            self.held = raw
+            return None
+        self.held = mac_merge(self.held, raw)
+        if len(self.held) >= 6 and b"\n" in self.held[6:]:
+            frame = self.held
+            self.held = b""
+            return frame
+        return None
+
+    def feed_hex(self, hex_str: str | None) -> str | None:
+        raw = mac_raw(hex_str)
+        if not raw and not self.held:
+            return str(hex_str or "")
+        done = self.feed(raw)
+        if done is None:
+            return None
+        return done.hex()
+
+
 def env_enabled() -> bool:
     if "enabled" in _runtime:
         return bool(_runtime["enabled"])
@@ -329,8 +416,8 @@ def loose_object(text: str | None) -> dict[str, Any] | None:
     return objs[0] if objs else None
 
 
-def parse_piece(text: str | None) -> dict[str, Any]:
-    raw = str(text or "").lstrip()
+def parse_piece(text: str | None, hex_str: str | None = None) -> dict[str, Any]:
+    raw = payload_text(hex_str, text).lstrip()
     obj = loose_object(raw) or {}
 
     def field_hex(name: str) -> str:
@@ -345,7 +432,7 @@ def parse_piece(text: str | None) -> dict[str, Any]:
         d1 = ""
     if OP_CONTROL not in d2:
         d2 = ""
-    return {"imei": identification_code(raw), "d1": d1, "d2": d2}
+    return {"imei": frame_ident(raw, hex_str), "d1": d1, "d2": d2}
 
 
 class FrameAssembler:
@@ -365,8 +452,8 @@ class FrameAssembler:
         self.d2 = ""
         self.level = None
 
-    def push(self, ts: Any, text: str | None, level: float | None) -> dict[str, Any] | None:
-        piece = parse_piece(text)
+    def push(self, ts: Any, text: str | None, level: float | None, hex_str: str | None = None) -> dict[str, Any] | None:
+        piece = parse_piece(text, hex_str)
         useful = bool(piece["d1"] or piece["d2"] or level is not None)
         if not useful:
             return None

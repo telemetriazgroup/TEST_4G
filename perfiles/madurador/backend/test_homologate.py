@@ -7,11 +7,14 @@ from homologate import (
     FrameAssembler,
     LevelGuard,
     build_standard,
+    MacJoiner,
     classify_frame,
     date_key,
     history_window,
     hour_key,
     identification_code,
+    mac_imei,
+    payload_text,
     pget_level,
     split_json_objects,
 )
@@ -154,6 +157,46 @@ def test_identification_code_is_not_an_imei_rule():
     assert identification_code("EQ-01Server_Get") == "EQ-01"
     assert identification_code('ABC12{"i":"MAD000","d01";"AA"}') == "ABC12"
     assert identification_code('{"i":"MAD000"}') == ""
+
+
+def test_mac_prefix_is_the_imei_unchanged():
+    raw = "d4ad20e01194" + "Server_Get\r\n".encode("ascii").hex()
+    assert mac_imei(raw) == "d4ad20e01194"
+    assert mac_imei("383639333837303635323739363037") == ""
+    asm = FrameAssembler()
+    t0 = datetime(2026, 12, 23, 16, 35, 41, tzinfo=timezone.utc)
+    d02 = "d4ad20e01194" + '{"i":"ASEPTIC003","d02";"1B0204000082A70100"}'.encode("ascii").hex()
+    d01 = "d4ad20e01194" + '{"i":"ASEPTIC003","d01";"1B0204000082A70000"}'.encode("ascii").hex()
+    assert asm.push(t0, "", None, d02) is None
+    assert asm.push(t0 + timedelta(seconds=2), "", None, d01) is None
+    payload = asm.push(t0 + timedelta(seconds=8), "", 86.0, "d4ad20e01194" + "PGet:0".encode().hex())
+    assert payload["i"] == "d4ad20e01194"
+    assert payload["d1"].lower().startswith("1b0204000082a700")
+    assert payload["d2"].lower().startswith("1b0204000082a701")
+
+
+def test_mac_split_pget_keeps_imei_and_level():
+    mac = bytes.fromhex("d4ad20e01194")
+    first = mac + b'{"i":"ASEPTIC003","rs":"PGet:15.0,25.2,25.4,0.0,0.0,'
+    second = mac + b'0.0,0.0,254.0,86.0,4.0,0.0,0.5,10,40,2,0,48,0,0,0,0"}\r\n'
+    joiner = MacJoiner()
+    assert joiner.feed(first) is None
+    joined = joiner.feed(second)
+    assert joined is not None
+    assert joined[:6] == mac
+    assert mac_imei(joined.hex()) == "d4ad20e01194"
+    text = payload_text(joined.hex())
+    assert "ASEPTIC003" in text
+    assert pget_level(text) == 0.5
+    asm = FrameAssembler()
+    t0 = datetime(2026, 12, 23, 16, 37, 22, tzinfo=timezone.utc)
+    d02 = (mac + b'{"i":"ASEPTIC003","d02";"1B0204000082A70100"}\r\n').hex()
+    d01 = (mac + b'{"i":"ASEPTIC003","d01";"1B0204000082A70000"}\r\n').hex()
+    assert asm.push(t0, "", None, d02) is None
+    assert asm.push(t0 + timedelta(seconds=2), "", None, d01) is None
+    payload = asm.push(t0 + timedelta(seconds=10), text, pget_level(text), joined.hex())
+    assert payload["i"] == "d4ad20e01194"
+    assert payload["d3"].endswith(" 0.5")
 
 
 def test_group_posts_termoking_shape():
@@ -300,6 +343,8 @@ if __name__ == "__main__":
     test_level_guard_keeps_a_real_dose_step()
     test_level_guard_ignores_spike_before_slope()
     test_identification_code_is_not_an_imei_rule()
+    test_mac_prefix_is_the_imei_unchanged()
+    test_mac_split_pget_keeps_imei_and_level()
     test_group_posts_termoking_shape()
     test_group_does_not_mix_after_20s()
     test_control_doses_only_below_two_percent()
