@@ -1,13 +1,13 @@
-"""Control del nivel (campo 12 de PGet) con dosis RELE(1,N)_.
+"""Control del etileno con PPM_Now (campo 12 de PGet) y dosis DIR_RELE(1,N).
 
-Solo sube el valor. Empieza cuando la lectura cae más del margen configurado
+Solo sube el valor. Empieza cuando PPM_Now cae más del margen configurado
 (por defecto un 2 %) por debajo del objetivo.
 N sigue la pendiente: proporcional al error, un poco de integral si se queda abajo,
 y resta si el nivel ya está subiendo.
 
-La orden no sale en la trama del nivel. Queda armada y se transmite en el
-siguiente RX que termina en Server_Get. El equipo confirma con
-SET_RELE 1 -> N OK.
+La orden no sale en la trama del PGet. Queda armada y se transmite como
+texto <DIR>_RELE(1,N) en el siguiente RX Server_Get. El equipo confirma con
+SET_RELE 1 -> N OK. PPM_Now = -1.0 significa sin lectura: no hay dosis.
 """
 
 from __future__ import annotations
@@ -108,7 +108,7 @@ def decide(
             send = True
             reason = (
                 f"bajo {band:.1f}: error {error:.1f}, "
-                f"P {p:.1f}s I {i:.1f}s D {d:.1f}s → RELE(1,{n})_ al llegar Server_Get"
+                f"P {p:.1f}s I {i:.1f}s D {d:.1f}s → RELE(1,{n}) al llegar Server_Get"
             )
 
     nxt = {
@@ -131,13 +131,13 @@ def decide(
         "n": n,
         "send": send,
         "reason": reason,
-        "tx": f"RELE(1,{n})_" if send else None,
+        "tx": f"RELE(1,{n})" if send else None,
     }
     return nxt, decision
 
 
 def is_server_get(text: str) -> bool:
-    return (text or "").strip().endswith("Server_Get")
+    return "Server_Get" in str(text or "")
 
 
 def parse_rele_ack(text: str) -> tuple[int, int] | None:
@@ -239,7 +239,7 @@ def on_frame(
             "reason": f"Server_Get: envío {pending.get('tx')}",
         }
 
-    if level is None:
+    if level is None or float(level) < 0:
         return prev, None
 
     nxt, decision = decide(

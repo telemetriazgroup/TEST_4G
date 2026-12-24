@@ -986,10 +986,14 @@ async def _maybe_control(doc: dict[str, Any]) -> None:
         now = homo._epoch(doc.get("ts"))
     except (TypeError, ValueError):
         return
-    raw_level = doc.get("level")
+    raw_level = doc.get("level_raw")
+    if raw_level is None:
+        raw_level = homo.pget_level(homo.payload_text(doc.get("hex"), doc.get("text")))
     try:
         level = float(raw_level) if raw_level is not None else None
     except (TypeError, ValueError):
+        level = None
+    if level is not None and level < 0:
         level = None
 
     state, event = ctrl.on_frame(
@@ -1022,43 +1026,32 @@ async def _maybe_control(doc: dict[str, Any]) -> None:
         pending = dict(state.get("pending") or {})
         token = f"{ip}:{now:.3f}:{pending.get('n')}"
         event["token"] = token
-        hold = dict(state)
-        hold["awaiting"] = {
-            "n": pending.get("n"),
-            "tx": pending.get("tx"),
-            "token": token,
-            "phase": "sending",
-        }
-        _control_state[code] = hold
-        sent, error = await _bridge_control_send(ip, doc.get("addr"), str(event["tx"]))
-        fresh = dict(_control_state.get(code) or {})
-        ack_text = fresh.pop("ack_done", None)
-        fresh.pop("ack_token", None)
-        if sent:
-            fresh["last_dose_t"] = now
-            fresh.pop("pending", None)
-            event["sent"] = True
-            if ack_text:
-                fresh.pop("awaiting", None)
-                event["ack"] = True
-                event["ack_text"] = ack_text
-                event["reason"] = f"tras Server_Get se envió {event['tx']} · {ack_text}"
-            else:
-                fresh["awaiting"] = {"n": pending.get("n"), "tx": pending.get("tx"), "token": token}
-                event["ack"] = None
-                event["reason"] = f"tras Server_Get se envió {event['tx']}"
-        else:
-            waiting = fresh.get("awaiting") or {}
-            if waiting.get("phase") == "sending":
-                fresh.pop("awaiting", None)
+        n = int(pending.get("n") or event.get("n") or 0)
+        try:
+            live = await _madurador_lookup(imei=code, addr=doc.get("addr"))
+            live["imei"] = mcmd.norm_imei(code) or code
+            live["addr"] = doc.get("addr") or live.get("addr")
+            live["ip"] = ip or live.get("ip")
+            if not live.get("dir"):
+                raise ValueError("aún no hay dir del equipo")
+            body = MaduradorCmdBody(imei=live["imei"], dir=live.get("dir"), cmd="RELE", n=1, t=n)
+            job = await _enqueue_madurador(body, live, source="control", token=token)
+            wire = str(job.get("wire") or f"{live['dir']}_RELE(1,{n})")
+            event["tx"] = wire
+            state["last_dose_t"] = now
+            state.pop("pending", None)
+            state["awaiting"] = {"n": n, "tx": wire, "token": token, "queue_id": job.get("queue_id")}
+            event["sent"] = False
+            event["armed"] = True
+            event["reason"] = f"Server_Get: encola {wire} para TX string"
+            log.info("control encola %s imei=%s ppm_now=%s", wire, code, event.get("level"))
+        except Exception as exc:
             event["send"] = False
             event["sent"] = False
-            event["send_error"] = error
-            event["reason"] = f"Server_Get pero no salió {event['tx']}: {error}"
-        _control_state[code] = fresh
+            event["send_error"] = str(exc)
+            event["reason"] = f"Server_Get pero no se encoló la dosis: {exc}"
+        _control_state[code] = state
         await db.control_log.insert_one(_control_row(doc, ip, event))
-        if sent:
-            log.info("control %s ip=%s nivel=%s", event["tx"], ip, event.get("level"))
         return
 
     _control_state[code] = state
@@ -1068,9 +1061,8 @@ async def _maybe_control(doc: dict[str, Any]) -> None:
 async def _homologate_after_persist(doc: dict[str, Any]) -> None:
     """Corre en background: persistencia ya ocurrió."""
     try:
-        used_window = await _madurador_on_rx(doc)
-        if not used_window:
-            await _maybe_control(doc)
+        await _maybe_control(doc)
+        await _madurador_on_rx(doc)
         grouped = _push_group(doc)
         if grouped:
             await _post_grouped(doc, grouped)
@@ -1535,6 +1527,14 @@ async def _bridge_send_line(addr: str | None, ip: str | None, line: str) -> dict
         payload["ip"] = ip
     async with httpx.AsyncClient(timeout=5.0) as http:
         r = await http.post(f"{BRIDGE_URL}/send", json=payload)
+        data = r.json()
+    if data.get("ok") or not ip or not addr:
+        return data
+    async with httpx.AsyncClient(timeout=5.0) as http:
+        r = await http.post(
+            f"{BRIDGE_URL}/send",
+            json={"ip": ip, "message": line, "encoding": "string"},
+        )
         return r.json()
 
 
@@ -1957,17 +1957,47 @@ async def _madurador_lookup(
     return state
 
 
+SENT_CONFIRM_S = 45
+STALE_RELE_S = 600
+
+
 async def _expire_madurador() -> int:
     cutoff = (datetime.now(timezone.utc) - timedelta(seconds=mcmd.COMMAND_TTL_S)).isoformat()
+    stale_rele = (datetime.now(timezone.utc) - timedelta(seconds=STALE_RELE_S)).isoformat()
+    sent_cut = (datetime.now(timezone.utc) - timedelta(seconds=SENT_CONFIRM_S)).isoformat()
     rows = await db.madurador_cmds.find(
         {"status": {"$in": ["queued", "reference"]}, "enqueued_at": {"$lt": cutoff}}
     ).to_list(500)
+    stale = await db.madurador_cmds.find(
+        {
+            "status": {"$in": ["queued", "reference"]},
+            "cmd": "RELE",
+            "enqueued_at": {"$lt": stale_rele},
+        }
+    ).to_list(500)
+    hung = await db.madurador_cmds.find(
+        {"status": "sent", "sent_at": {"$lt": sent_cut}}
+    ).to_list(200)
     now = _now()
     n = 0
     for row in rows:
         await db.madurador_cmds.update_one(
             {"_id": row["_id"]},
             {"$set": {"status": "canceled", "reason": "expired_2h", "canceled_at": now}},
+        )
+        n += 1
+    for row in stale:
+        if row.get("status") == "canceled":
+            continue
+        await db.madurador_cmds.update_one(
+            {"_id": row["_id"], "status": {"$in": ["queued", "reference"]}},
+            {"$set": {"status": "canceled", "reason": "stale_rele", "canceled_at": now}},
+        )
+        n += 1
+    for row in hung:
+        await db.madurador_cmds.update_one(
+            {"_id": row["_id"], "status": "sent"},
+            {"$set": {"status": "unconfirmed", "reason": "sin_respuesta_serial", "confirmed_at": now}},
         )
         n += 1
     return n
@@ -2046,7 +2076,7 @@ async def _madurador_capture_reply(state: dict[str, Any], doc: dict[str, Any], t
         q["dir"] = state["dir"]
     else:
         return
-    job = await db.madurador_cmds.find_one(q, sort=[("sent_at", 1)])
+    job = await db.madurador_cmds.find_one(q, sort=[("sent_at", -1)])
     if not job:
         return
     reply = {
@@ -2069,9 +2099,12 @@ async def _madurador_confirm(state: dict[str, Any], text: str, pget: dict[str, A
         q["imei"] = state["imei"]
     else:
         q["addr"] = state.get("addr")
-    rows = await db.madurador_cmds.find(q).sort("sent_at", 1).to_list(20)
+    rows = await db.madurador_cmds.find(q).sort("sent_at", -1).to_list(20)
     now = _now()
-    resumed = mcmd.pause_event(text) == "resume"
+    resumed = mcmd.pause_event(text) == "resume" or mcmd.is_server_get(text) or bool(pget)
+    if resumed:
+        state["saw_resume"] = True
+        state["paused"] = False
     for job in rows:
         ok = False
         if job.get("confirm") == "ack" and mcmd.ack_matches(job, text):
@@ -2079,11 +2112,8 @@ async def _madurador_confirm(state: dict[str, Any], text: str, pget: dict[str, A
         elif job.get("confirm") == "dir" and mcmd.dir_from_text(text) == job.get("value"):
             ok = True
         elif job.get("confirm") in {"pget", "reefer"} and pget and mcmd.pget_confirms(job, pget):
-            if job.get("confirm") == "reefer" and not state.get("saw_resume"):
-                continue
             ok = True
         elif job.get("confirm") == "reefer" and resumed:
-            state["saw_resume"] = True
             continue
         if not ok:
             if pget and job.get("confirm") == "pget" and int(job.get("attempts") or 1) < 2:
@@ -2103,15 +2133,28 @@ async def _madurador_confirm(state: dict[str, Any], text: str, pget: dict[str, A
         )
         if job.get("kind") == "set_dir" and job.get("value"):
             state["dir"] = job.get("value")
+        if job.get("source") == "control" and job.get("token"):
+            await _stamp_control_ack(job.get("token"), True, text[:240], now)
+            code = str(job.get("imei") or "")
+            ctrl_state = dict(_control_state.get(code) or {})
+            ctrl_state.pop("awaiting", None)
+            _control_state[code] = ctrl_state
         await broadcast({"type": "madurador", "action": "confirmed", "queue_id": job.get("queue_id")})
 
 
 async def _madurador_send_next(state: dict[str, Any]) -> bool:
-    if state.get("paused"):
-        return False
+    await _expire_madurador()
     addr = state.get("addr")
     ip = state.get("ip")
     if not addr and not ip:
+        return False
+    inflight_q: dict[str, Any] = {"status": "sent"}
+    if state.get("imei"):
+        inflight_q["imei"] = mcmd.norm_imei(state.get("imei")) or state["imei"]
+    elif state.get("dir"):
+        inflight_q["dir"] = state["dir"]
+    inflight = await db.madurador_cmds.find_one(inflight_q, sort=[("sent_at", -1)])
+    if inflight:
         return False
     if not state.get("dir") and state.get("imei"):
         pending = await db.madurador_cmds.find_one(
@@ -2120,13 +2163,13 @@ async def _madurador_send_next(state: dict[str, Any]) -> bool:
         )
         if pending and pending.get("dir"):
             state["dir"] = pending["dir"]
-    if not state.get("dir"):
-        return False
     q: dict[str, Any] = {"status": {"$in": ["queued", "reference"]}}
     if state.get("imei"):
         q["imei"] = mcmd.norm_imei(state.get("imei")) or state["imei"]
-    else:
+    elif state.get("dir"):
         q["dir"] = state["dir"]
+    else:
+        return False
     job = await db.madurador_cmds.find_one(q, sort=[("enqueued_at", 1)])
     if not job and state.get("dir"):
         job = await db.madurador_cmds.find_one(
@@ -2137,6 +2180,8 @@ async def _madurador_send_next(state: dict[str, Any]) -> bool:
         return False
     if job.get("imei") and state.get("imei") and not _imei_same(job.get("imei"), state.get("imei")):
         return False
+    if job.get("dir") and not state.get("dir"):
+        state["dir"] = job["dir"]
     if not job.get("wire") and state.get("dir"):
         job = await _complete_madurador_job(job, state)
     if not state.get("dir") and not job.get("dir"):
@@ -2174,6 +2219,11 @@ async def _madurador_send_next(state: dict[str, Any]) -> bool:
         "queue_id": job.get("queue_id"),
         "wire": wire,
     })
+    if ok and job.get("source") == "control" and job.get("token"):
+        await db.control_log.update_one(
+            {"token": job.get("token")},
+            {"$set": {"sent": True, "tx": wire, "reason": f"tras Server_Get se envió {wire}"}},
+        )
     log.info("madurador %s dir=%s wire=%s", "ok" if ok else "error", job.get("dir"), wire)
     return ok
 
@@ -2221,7 +2271,7 @@ async def _madurador_on_rx(doc: dict[str, Any]) -> bool:
         event = mcmd.pause_event(text)
         if event == "pause":
             state["paused"] = True
-        elif event == "resume":
+        elif event == "resume" or mcmd.is_server_get(text):
             state["paused"] = False
             state["saw_resume"] = True
         await _save_madurador_state(state)
@@ -2229,6 +2279,7 @@ async def _madurador_on_rx(doc: dict[str, Any]) -> bool:
             await db.devices.update_one({"addr": addr}, {"$set": {"dir": state["dir"], "imei": state.get("imei")}})
         if state.get("dir"):
             await _complete_madurador_pending(state)
+        await _expire_madurador()
         await _madurador_capture_reply(state, doc, text)
         await _madurador_confirm(state, text, pget)
         if not mcmd.is_server_get(text):
@@ -2313,7 +2364,13 @@ async def _madurador_resolve(body: "MaduradorCmdBody") -> dict[str, Any]:
     return state
 
 
-async def _enqueue_madurador(body: "MaduradorCmdBody", state: dict[str, Any]) -> dict[str, Any]:
+async def _enqueue_madurador(
+    body: "MaduradorCmdBody",
+    state: dict[str, Any],
+    *,
+    source: str | None = None,
+    token: str | None = None,
+) -> dict[str, Any]:
     built: dict[str, Any] | None = None
     if state.get("dir"):
         built = mcmd.build(
@@ -2350,6 +2407,8 @@ async def _enqueue_madurador(body: "MaduradorCmdBody", state: dict[str, Any]) ->
         "label": (built or {}).get("label") or str(body.cmd or ""),
         "attempts": 1,
         "replies": [],
+        "source": source,
+        "token": token,
     }
     if not doc.get("wire"):
         doc["reason"] = "waiting_dir"

@@ -142,7 +142,7 @@
     </button>
     <button type="button" class="tab" data-tab="control" role="tab" aria-selected="false">
       Control
-      <small>objetivo · RELE(1,N)</small>
+      <small>PPM_Now · DIR_RELE(1,N)</small>
     </button>
     <button type="button" class="tab" data-tab="ordenes" role="tab" aria-selected="false">
       Órdenes
@@ -581,7 +581,7 @@
         <label>Espera entre dosis (s)
           <input id="ctlGap" type="number" step="1" min="15" max="900" value="120" />
         </label>
-        <p class="help">Cada código tiene su objetivo y se activa solo. La dosis se arma cuando el nivel de ese equipo cae más de este porcentaje. Después de cada RELE(1,N)_ espera esos segundos antes de armar otra. Sale por TX solo al llegar un RX Server_Get de ese equipo. Confirma con SET_RELE 1 -&gt; N OK.</p>
+        <p class="help">Cada código usa el PPM_Now detectado en el PGet, igual que la API. La dosis se arma cuando ese valor cae más de este porcentaje. Sale por TX string como ASEPTIC001_RELE(1,N) al llegar Server_Get. El equipo confirma con SET_RELE 1 -&gt; N OK. Si PPM_Now es -1.0 no hay lectura y no se inyecta.</p>
         <label class="chk">
           <input id="ctlEnabled" type="checkbox" />
           Control activo
@@ -594,7 +594,7 @@
             <tr>
               <th>Hora</th>
               <th>Código</th>
-              <th>Nivel</th>
+              <th>PPM_Now</th>
               <th>Objetivo</th>
               <th>Error</th>
               <th>P</th>

@@ -111,9 +111,10 @@ Qué hace esa orden:
 
 1. La API arma `ASEPTIC003_SET_PPM_SP>150*`.
 2. La deja en la cola de `ASEPTIC003`.
-3. Cuando ese equipo envía `Server_Get`, la trama sale por el socket.
+3. Cuando ese equipo envía `Server_Get`, la trama sale por TX como **string**, por ejemplo `ASEPTIC003_SET_PPM_SP>150*\r\n`.
 4. El equipo guarda 150 ppm. No responde al `SET_…`.
 5. El siguiente PGet debe mostrar el campo 13 (`PPM_SP`) en 150. Entonces la orden pasa a `confirmed`.
+6. Si el comando sí responde, como `SET_RELE 1 -> 10 OK`, esa trama queda en `replies` y confirma la orden.
 
 Si el equipo está fuera de línea, el estado queda `reference` y no viaja hasta que haya sesión.
 
