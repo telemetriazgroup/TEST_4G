@@ -3536,7 +3536,7 @@
       if (activeTab === "datos") loadDatos(true).catch(() => {});
   }, 5000);
 
-  const madState = { devices: [], ordenCmd: "", catalog: null, twWrites: [] };
+  const madState = { devices: [], ordenCmd: "", catalog: null, twWrites: [], ordersTx: true };
 
   function madKey(dev) {
     return (dev && (dev.imei || dev.dir || dev.addr)) || "";
@@ -3905,22 +3905,52 @@
       const sentQ = new URLSearchParams({ limit: "80" });
       if (dev && dev.imei) sentQ.set("imei", dev.imei);
       else if (dev && dev.dir) sentQ.set("dir", dev.dir);
-      const sent = await fetch(`${API}/api/madurador/sent?${sentQ}`).then((r) => r.json());
+      const statsQ = new URLSearchParams({ hours: "12" });
+      if (dev && dev.imei) statsQ.set("imei", dev.imei);
+      else if (dev && dev.dir) statsQ.set("dir", dev.dir);
+      const [sent, stats, tx] = await Promise.all([
+        fetch(`${API}/api/madurador/sent?${sentQ}`).then((r) => r.json()),
+        fetch(`${API}/api/madurador/stats?${statsQ}`).then((r) => r.json()),
+        fetch(`${API}/api/madurador/tx`).then((r) => r.json()),
+      ]);
+      madState.ordersTx = tx.orders_tx_enabled !== false;
+      const txBtn = document.getElementById("btnToggleOrdenTx");
+      if (txBtn) txBtn.textContent = madState.ordersTx ? "Pausar envío" : "Reanudar envío";
+      const txHint = document.getElementById("ordTxHint");
+      if (txHint) {
+        txHint.textContent = madState.ordersTx
+          ? "El envío está activo. Las pendientes caducan a los 3 minutos y no se mandan si ya pasaron ese tiempo."
+          : "El envío está pausado. Las pendientes siguen en cola y caducan a los 3 minutos.";
+      }
       const body = document.getElementById("ordBody");
       const empty = document.getElementById("emptyOrdenes");
       const items = sent.items || [];
       if (body) {
-        body.innerHTML = items.map((row) => `<tr>
+        body.innerHTML = items.map((row) => {
+          const pending = row.status === "queued" || row.status === "reference";
+          const action = pending
+            ? `<button type="button" class="btn ghost" data-ord-cancel="${esc(row.queue_id || "")}">Cancelar</button>`
+            : "—";
+          return `<tr>
           <td>${row.enqueued_at || row.sent_at || "—"}</td>
           <td>${row.dir || "—"}</td>
           <td>${row.imei || "—"}</td>
           <td>${row.wire || "—"}</td>
           <td>${row.status || "—"}</td>
           <td title="${esc(row.last_reply || row.ack_text || "")}">${esc(row.last_reply || row.ack_text || row.label || row.reason || "—")}</td>
-        </tr>`).join("");
+          <td>${action}</td>
+        </tr>`;
+        }).join("");
+        body.querySelectorAll("[data-ord-cancel]").forEach((btn) => {
+          btn.addEventListener("click", () => cancelOrden(btn.dataset.ordCancel).catch((e) => {
+            if (meta) meta.textContent = String(e);
+          }));
+        });
       }
       if (empty) empty.classList.toggle("show", items.length === 0);
-      if (meta) meta.textContent = `${items.length} órdenes · ${madState.devices.length} equipos`;
+      if (meta) {
+        meta.textContent = `${items.length} órdenes · ${stats.pending || 0} pendientes · ${stats.confirmed || 0} confirmadas · ${stats.canceled || 0} canceladas · envío ${madState.ordersTx ? "activo" : "pausado"}`;
+      }
     } catch (e) {
       if (meta) meta.textContent = String(e);
     }
@@ -3975,8 +4005,61 @@
     }
   }
 
+  async function cancelOrden(queueId) {
+    if (!queueId) return;
+    const r = await fetch(`${API}/api/madurador/cancel`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ queue_id: queueId }),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.detail || "no se canceló");
+    await loadOrdenes(true);
+  }
+
+  async function cancelPendientes() {
+    const sel = document.getElementById("ordDevice");
+    const dev = selectedMad(sel);
+    const body = {};
+    if (dev && dev.imei) body.imei = dev.imei;
+    else if (dev && dev.dir) body.dir = dev.dir;
+    const who = dev ? (dev.dir || dev.imei) : "todos los equipos";
+    if (!window.confirm(`¿Cancelar todas las órdenes pendientes de ${who}?`)) return;
+    const r = await fetch(`${API}/api/madurador/cancel-pending`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.detail || "no se cancelaron");
+    await loadOrdenes(true);
+  }
+
+  async function toggleOrdenTx() {
+    const next = !(madState.ordersTx !== false);
+    const r = await fetch(`${API}/api/madurador/tx`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ orders_tx_enabled: next }),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.detail || "no se cambió el envío");
+    madState.ordersTx = data.orders_tx_enabled !== false;
+    await loadOrdenes(true);
+  }
+
   const btnRefreshOrdenes = document.getElementById("btnRefreshOrdenes");
   if (btnRefreshOrdenes) btnRefreshOrdenes.addEventListener("click", () => loadOrdenes(true));
+  const btnCancelPendientes = document.getElementById("btnCancelPendientes");
+  if (btnCancelPendientes) btnCancelPendientes.addEventListener("click", () => cancelPendientes().catch((e) => {
+    const meta = document.getElementById("ordMeta");
+    if (meta) meta.textContent = String(e);
+  }));
+  const btnToggleOrdenTx = document.getElementById("btnToggleOrdenTx");
+  if (btnToggleOrdenTx) btnToggleOrdenTx.addEventListener("click", () => toggleOrdenTx().catch((e) => {
+    const meta = document.getElementById("ordMeta");
+    if (meta) meta.textContent = String(e);
+  }));
   const btnRefreshDatos = document.getElementById("btnRefreshDatos");
   if (btnRefreshDatos) btnRefreshDatos.addEventListener("click", () => loadDatos());
   const ordDevice = document.getElementById("ordDevice");

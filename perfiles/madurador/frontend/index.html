@@ -617,9 +617,12 @@
     <section class="panel monitor tab-panel" id="panelOrdenes">
       <div class="panel-head">
         <h2>Órdenes del madurador</h2>
+        <button type="button" id="btnToggleOrdenTx" class="btn ghost">Pausar envío</button>
+        <button type="button" id="btnCancelPendientes" class="btn ghost">Cancelar pendientes</button>
         <button type="button" id="btnRefreshOrdenes" class="btn ghost">Actualizar</button>
       </div>
       <div id="ordModeNow" class="status-kpis"></div>
+      <p id="ordTxHint" class="help">Las órdenes pendientes caducan a los 3 minutos y no se envían si ya pasaron ese tiempo.</p>
       <div class="cmd-card mad-builder">
         <div class="mad-builder-grid">
           <label>1 · Equipo
@@ -687,6 +690,7 @@
               <th>Trama</th>
               <th>Estado</th>
               <th>Detalle</th>
+              <th>Acción</th>
             </tr>
           </thead>
           <tbody id="ordBody"></tbody>

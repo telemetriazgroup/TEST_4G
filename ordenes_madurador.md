@@ -116,7 +116,7 @@ Qué hace esa orden:
 5. El siguiente PGet debe mostrar el campo 13 (`PPM_SP`) en 150. Entonces la orden pasa a `confirmed`.
 6. Si el comando sí responde, como `SET_RELE 1 -> 10 OK`, esa trama queda en `replies` y confirma la orden.
 
-Si el equipo está fuera de línea, el estado queda `reference` y no viaja hasta que haya sesión.
+Si el equipo está fuera de línea, el estado queda `reference` y no viaja hasta que haya sesión. Una orden pendiente que pasa de 3 minutos se cancela y no se envía.
 
 Para ver la trama sin encolar:
 
@@ -480,6 +480,17 @@ curl -s 'http://HOST:19702/api/madurador/sent?imei=d4ad20e01194&limit=80'
 curl -s -X POST http://HOST:19702/api/madurador/cancel \
   -H 'Content-Type: application/json' \
   -d '{"queue_id":"EL-QUEUE-ID"}'
+
+# Cancelar todas las pendientes de un IMEI. Sin imei ni dir, cancela las de todos.
+curl -s -X POST http://HOST:19702/api/madurador/cancel-pending \
+  -H 'Content-Type: application/json' \
+  -d '{"imei":"d4ad20e01194"}'
+
+# Ver o pausar el envío TX
+curl -s http://HOST:19702/api/madurador/tx
+curl -s -X PUT http://HOST:19702/api/madurador/tx \
+  -H 'Content-Type: application/json' \
+  -d '{"orders_tx_enabled":false}'
 ```
 
 | `status` | Significado |
@@ -489,10 +500,10 @@ curl -s -X POST http://HOST:19702/api/madurador/cancel \
 | `sent` | Ya salió por el socket. Falta confirmar. |
 | `confirmed` | El PGet o la respuesta coinciden con lo pedido. |
 | `unconfirmed` | Salió, pero el PGet no coincidió. |
-| `canceled` | Cancelada o caducada a las 2 h. |
+| `canceled` | Cancelada a mano, en bloque, o caducada a los 3 minutos. |
 | `error` | No se pudo enviar por el socket. |
 
-Las órdenes pendientes caducan a las 2 horas.
+Las órdenes pendientes caducan a los 3 minutos. Si el envío está pausado, no salen por TX y también caducan a los 3 minutos.
 
 ---
 

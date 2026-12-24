@@ -11,7 +11,7 @@ from typing import Any
 
 from homologate import loose_object, payload_text
 
-COMMAND_TTL_S = 2 * 3600
+COMMAND_TTL_S = 180
 WINDOW_S = 2.0
 GAP_S = 0.2
 DIR_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,28}$")

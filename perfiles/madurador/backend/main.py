@@ -178,6 +178,7 @@ class RuntimeSettingsBody(BaseModel):
     setpoint: float | None = None
     band_pct: float | None = None
     gap_s: float | None = None
+    orders_tx_enabled: bool | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -529,6 +530,8 @@ def _settings_view() -> dict[str, Any]:
         "setpoint": float(homo._runtime.get("setpoint") or 130),
         "band_pct": _control_band_pct(),
         "gap_s": _control_gap_s(),
+        "orders_tx_enabled": _orders_tx_enabled(),
+        "orders_ttl_s": mcmd.COMMAND_TTL_S,
     }
 
 
@@ -557,6 +560,8 @@ async def _load_runtime_settings() -> None:
         homo._runtime["gap_s"] = float(120 if raw_gap is None else raw_gap)
     except (TypeError, ValueError):
         homo._runtime["gap_s"] = 120.0
+    tx_flag = doc.get("orders_tx_enabled")
+    homo._runtime["orders_tx_enabled"] = True if tx_flag is None else bool(tx_flag)
     if not doc:
         await db.settings.update_one(
             {"_id": "runtime"},
@@ -1958,23 +1963,21 @@ async def _madurador_lookup(
 
 
 SENT_CONFIRM_S = 45
-STALE_RELE_S = 600
+
+
+def _orders_tx_enabled() -> bool:
+    raw = homo._runtime.get("orders_tx_enabled")
+    if raw is None:
+        return True
+    return bool(raw)
 
 
 async def _expire_madurador() -> int:
     cutoff = (datetime.now(timezone.utc) - timedelta(seconds=mcmd.COMMAND_TTL_S)).isoformat()
-    stale_rele = (datetime.now(timezone.utc) - timedelta(seconds=STALE_RELE_S)).isoformat()
     sent_cut = (datetime.now(timezone.utc) - timedelta(seconds=SENT_CONFIRM_S)).isoformat()
     rows = await db.madurador_cmds.find(
         {"status": {"$in": ["queued", "reference"]}, "enqueued_at": {"$lt": cutoff}}
-    ).to_list(500)
-    stale = await db.madurador_cmds.find(
-        {
-            "status": {"$in": ["queued", "reference"]},
-            "cmd": "RELE",
-            "enqueued_at": {"$lt": stale_rele},
-        }
-    ).to_list(500)
+    ).to_list(1000)
     hung = await db.madurador_cmds.find(
         {"status": "sent", "sent_at": {"$lt": sent_cut}}
     ).to_list(200)
@@ -1982,16 +1985,8 @@ async def _expire_madurador() -> int:
     n = 0
     for row in rows:
         await db.madurador_cmds.update_one(
-            {"_id": row["_id"]},
-            {"$set": {"status": "canceled", "reason": "expired_2h", "canceled_at": now}},
-        )
-        n += 1
-    for row in stale:
-        if row.get("status") == "canceled":
-            continue
-        await db.madurador_cmds.update_one(
             {"_id": row["_id"], "status": {"$in": ["queued", "reference"]}},
-            {"$set": {"status": "canceled", "reason": "stale_rele", "canceled_at": now}},
+            {"$set": {"status": "canceled", "reason": "expired_3m", "canceled_at": now}},
         )
         n += 1
     for row in hung:
@@ -2144,6 +2139,8 @@ async def _madurador_confirm(state: dict[str, Any], text: str, pget: dict[str, A
 
 async def _madurador_send_next(state: dict[str, Any]) -> bool:
     await _expire_madurador()
+    if not _orders_tx_enabled():
+        return False
     addr = state.get("addr")
     ip = state.get("ip")
     if not addr and not ip:
@@ -2170,12 +2167,28 @@ async def _madurador_send_next(state: dict[str, Any]) -> bool:
         q["dir"] = state["dir"]
     else:
         return False
-    job = await db.madurador_cmds.find_one(q, sort=[("enqueued_at", 1)])
-    if not job and state.get("dir"):
-        job = await db.madurador_cmds.find_one(
-            {"status": {"$in": ["queued", "reference"]}, "dir": state["dir"]},
-            sort=[("enqueued_at", 1)],
-        )
+    job = None
+    for _ in range(50):
+        job = await db.madurador_cmds.find_one(q, sort=[("enqueued_at", 1)])
+        if not job and state.get("dir"):
+            job = await db.madurador_cmds.find_one(
+                {"status": {"$in": ["queued", "reference"]}, "dir": state["dir"]},
+                sort=[("enqueued_at", 1)],
+            )
+        if not job:
+            return False
+        try:
+            age_s = (datetime.now(timezone.utc) - datetime.fromisoformat(str(job.get("enqueued_at")).replace("Z", "+00:00"))).total_seconds()
+        except (TypeError, ValueError):
+            age_s = 0
+        if age_s > mcmd.COMMAND_TTL_S:
+            await db.madurador_cmds.update_one(
+                {"_id": job["_id"], "status": {"$in": ["queued", "reference"]}},
+                {"$set": {"status": "canceled", "reason": "expired_3m", "canceled_at": _now()}},
+            )
+            job = None
+            continue
+        break
     if not job:
         return False
     if job.get("imei") and state.get("imei") and not _imei_same(job.get("imei"), state.get("imei")):
@@ -2432,6 +2445,11 @@ class MaduradorCmdBody(BaseModel):
 
 class MaduradorCancelBody(BaseModel):
     queue_id: str
+
+
+class MaduradorCancelPendingBody(BaseModel):
+    imei: str | None = None
+    dir: str | None = None
 
 
 @app.get("/api/health")
@@ -2702,6 +2720,8 @@ async def madurador_stats(
         "canceled": counts.get("canceled", 0),
         "error": counts.get("error", 0),
         "by_status": counts,
+        "orders_tx_enabled": _orders_tx_enabled(),
+        "orders_ttl_s": mcmd.COMMAND_TTL_S,
     }
 
 
@@ -2793,7 +2813,55 @@ async def madurador_cancel(body: MaduradorCancelBody):
         {"_id": row["_id"]},
         {"$set": {"status": "canceled", "reason": "user", "canceled_at": _now()}},
     )
+    await broadcast({"type": "madurador", "action": "canceled", "queue_id": body.queue_id})
     return {"ok": True, "queue_id": body.queue_id}
+
+
+@app.post("/api/madurador/cancel-pending")
+async def madurador_cancel_pending(body: MaduradorCancelPendingBody):
+    q: dict[str, Any] = {"status": {"$in": ["queued", "reference"]}}
+    if body.imei:
+        q["imei"] = mcmd.norm_imei(body.imei) or body.imei.strip()
+    elif body.dir:
+        q["dir"] = body.dir.strip()
+    now = _now()
+    result = await db.madurador_cmds.update_many(
+        q,
+        {"$set": {"status": "canceled", "reason": "user_pending", "canceled_at": now}},
+    )
+    await broadcast({"type": "madurador", "action": "cancel_pending", "canceled": result.modified_count})
+    return {
+        "ok": True,
+        "canceled": result.modified_count,
+        "imei": q.get("imei"),
+        "dir": body.dir,
+    }
+
+
+@app.get("/api/madurador/tx")
+async def madurador_tx_status():
+    await _expire_madurador()
+    pending = await db.madurador_cmds.count_documents({"status": {"$in": ["queued", "reference"]}})
+    sent = await db.madurador_cmds.count_documents({"status": "sent"})
+    return {
+        "orders_tx_enabled": _orders_tx_enabled(),
+        "orders_ttl_s": mcmd.COMMAND_TTL_S,
+        "pending": pending,
+        "sent": sent,
+    }
+
+
+@app.put("/api/madurador/tx")
+async def madurador_tx_set(body: RuntimeSettingsBody):
+    if body.orders_tx_enabled is None:
+        raise HTTPException(400, "indique orders_tx_enabled")
+    await db.settings.update_one(
+        {"_id": "runtime"},
+        {"$set": {"orders_tx_enabled": bool(body.orders_tx_enabled)}},
+        upsert=True,
+    )
+    await _load_runtime_settings()
+    return await madurador_tx_status()
 
 
 @app.get("/api/homologate/status")
@@ -3426,6 +3494,8 @@ async def put_runtime_settings(body: RuntimeSettingsBody):
         if not (15 <= body.gap_s <= 900):
             raise HTTPException(400, "la espera debe estar entre 15 y 900 s")
         fields["gap_s"] = float(body.gap_s)
+    if body.orders_tx_enabled is not None:
+        fields["orders_tx_enabled"] = bool(body.orders_tx_enabled)
     if not fields:
         return _settings_view()
     await db.settings.update_one({"_id": "runtime"}, {"$set": fields}, upsert=True)
